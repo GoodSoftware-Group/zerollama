@@ -34,55 +34,83 @@ import (
 )
 
 const (
-	wanProfile21T2V13B     = "wan2.1-t2v-1.3b"
-	wanProfile22TI2V5B     = "wan2.2-ti2v-5b"
-	ltxProfile13BDistill   = "ltxv-13b-distilled"
-	ltxProfile2BDistill    = "ltxv-2b-distilled"
-	ltxProfile2BMlx        = "ltxv-2b-mlx"
-	ltxProfile13BMlx       = "ltxv-13b-mlx"
-	ltxProfile25Distill    = "ltx2.5-22b-distilled" // Wan2GP ltx2_25_22B_distilled + control
-	h3ProfileTinyT2VA      = "h3-tiny-t2va"
-	h3Profile768T2VA       = "h3-768-t2va"
-	h3ProfileFL2VAFull     = "h3-fl2va-full"
-	h3ProfileFL2VAPruned   = "h3-fl2va-pruned"
-	h3RunnerWan2GP = "h3-wan2gp"
-	wan22MaxFrames16g      = 81
-	ltx16gDefaultFrames    = 17
-	ltx2bDefaultSize       = "512x512"
-	ltx2bDefaultSteps      = 8
-	ltx25DefaultSize       = "1280x704"
-	ltx25DefaultSteps      = 8
-	ltx25DefaultFrames     = 97 // ~4s @ 24fps; Wan2GP sample uses 241 — admit longer via manifest
-	ltx25TimeoutSec        = 7200
+	wanProfile21T2V13B        = "wan2.1-t2v-1.3b"
+	wanProfile22TI2V5B        = "wan2.2-ti2v-5b"
+	wanProfile22Animate14B    = "wan2.2-animate-14b"
+	wanProfile22Animate2_14B  = "wan2.2-animate-2-14b"
+	wanProfileDancer14B       = "wan-dancer-14b"
+	wanAnimateDefaultFPS      = 30
+	wanAnimateDefaultMaxSec   = 5
+	wanAnimateMaxSecondsCap   = 15
+	wanAnimateMinHostGiB      = 24
+	wanAnimateTimeoutSec      = 7200
+	wanAnimate2DefaultFPS     = 24
+	wanAnimate2DefaultGuide   = 3.0
+	wanAnimate2MinHostGiB     = 64 // box class (installed RAM)
+	wanAnimate2MinFreeHostGiB = 40 // free for ~30.5 GiB CPU state-dict + headroom
+	wanAnimate2MinGPUGiB      = 80
+	wanAnimate2MinGPUs        = 2 // published 2×A800 @480p; one card is unsharded load
+	wanAnimate2MinGPUs720p    = 8
+	wanAnimate2MaxArea2GPU    = 832 * 480 // 2×A800 480p ceiling from upstream README
+	wanAnimate2TimeoutSec     = 7200
+	wanDancerDefaultMaxSec    = 60
+	wanDancerMaxSecondsCap    = 90
+	wanDancerMinSeconds       = 5 // one local window is 149 frames @ 30fps
+	wanDancerMinHostGiB       = 512
+	wanDancerMinFreeHostGiB   = 448
+	wanDancerMinGPUGiB        = 80
+	wanDancerExactGPUs        = 8
+	wanDancerGlobalSteps      = 48
+	wanDancerLocalSteps       = 24
+	wanDancerCfgScale         = 5
+	wanDancerTimeoutSec       = 14400
+	ltxProfile13BDistill      = "ltxv-13b-distilled"
+	ltxProfile2BDistill       = "ltxv-2b-distilled"
+	ltxProfile2BMlx           = "ltxv-2b-mlx"
+	ltxProfile13BMlx          = "ltxv-13b-mlx"
+	ltxProfile25Distill       = "ltx2.5-22b-distilled" // Wan2GP ltx2_25_22B_distilled + control
+	h3ProfileTinyT2VA         = "h3-tiny-t2va"
+	h3Profile768T2VA          = "h3-768-t2va"
+	h3ProfileFL2VAFull        = "h3-fl2va-full"
+	h3ProfileFL2VAPruned      = "h3-fl2va-pruned"
+	h3RunnerWan2GP            = "h3-wan2gp"
+	wan22MaxFrames16g         = 81
+	ltx16gDefaultFrames       = 17
+	ltx2bDefaultSize          = "512x512"
+	ltx2bDefaultSteps         = 8
+	ltx25DefaultSize          = "1280x704"
+	ltx25DefaultSteps         = 8
+	ltx25DefaultFrames        = 97 // ~4s @ 24fps; Wan2GP sample uses 241 — admit longer via manifest
+	ltx25TimeoutSec           = 7200
 	// Measured astra OOM (2026-10-02): serve RSS peaked ~54 GiB while mmgp restaged
 	// 19 GiB DiT + 13 GiB Gemma4; 48 GiB MemAvailable was not enough headroom with
 	// desktop/irodori/swap pressure. Require 72 GiB free or refuse before thrash.
-	ltx25MinHostGiB = 72
-	ltxMlxDefaultSize      = "768x480"
-	ltxMlxDefaultSteps     = 4
-	ltxMlx13BDefaultSize   = "1280x720" // ltx-mlx --resolution 720p is height 720, width 1280
-	ltxMlx13BDefaultSteps  = 8
-	ltxMlx13BDefaultFrames = 41
-	ltxMlx13BTimeoutSec    = 1800
-	ltxMlxTimeoutSec       = 600
-	ltx2bMinHostGiB        = 8 // 2B fp8 + T5; see docs/design/media/ltx-t2v.md
-	h3TinyFrames           = 5
-	h3TinyDefaultSteps     = 2
-	h3768DefaultSteps      = 8
-	h3DefaultDitLayers     = 50
-	h3MaxDitLayers         = 50
-	h3TinySize             = "32x32"
-	h3768Size              = "768x768"
-	ltxDefaultTimeoutSec   = 2700
-	h3DefaultTimeoutSec    = 900
-	h3768TimeoutSec        = 14400
-	h3Wan2GPTimeoutSec     = 7200 // full FL2VA 33B + mmgp on consumer GPU
-	h3Wan2GPDefaultFrames  = 17
-	h3Wan2GPDefaultSteps   = 8
-	h3Wan2GPDefaultSize    = "480x832" // Wan2GP H3 common portrait-ish
-	h3Wan2GPMinHostGiB     = 32         // DiT+TE staging; astra has ~125 GiB
+	ltx25MinHostGiB          = 72
+	ltxMlxDefaultSize        = "768x480"
+	ltxMlxDefaultSteps       = 4
+	ltxMlx13BDefaultSize     = "1280x720" // ltx-mlx --resolution 720p is height 720, width 1280
+	ltxMlx13BDefaultSteps    = 8
+	ltxMlx13BDefaultFrames   = 41
+	ltxMlx13BTimeoutSec      = 1800
+	ltxMlxTimeoutSec         = 600
+	ltx2bMinHostGiB          = 8 // 2B fp8 + T5; see docs/design/media/ltx-t2v.md
+	h3TinyFrames             = 5
+	h3TinyDefaultSteps       = 2
+	h3768DefaultSteps        = 8
+	h3DefaultDitLayers       = 50
+	h3MaxDitLayers           = 50
+	h3TinySize               = "32x32"
+	h3768Size                = "768x768"
+	ltxDefaultTimeoutSec     = 2700
+	h3DefaultTimeoutSec      = 900
+	h3768TimeoutSec          = 14400
+	h3Wan2GPTimeoutSec       = 7200 // full FL2VA 33B + mmgp on consumer GPU
+	h3Wan2GPDefaultFrames    = 17
+	h3Wan2GPDefaultSteps     = 8
+	h3Wan2GPDefaultSize      = "480x832" // Wan2GP H3 common portrait-ish
+	h3Wan2GPMinHostGiB       = 32        // DiT+TE staging; astra has ~125 GiB
 	h3Wan2GPPrunedMinHostGiB = 24
-	ltxDefaultMinHostGiB   = 12 // Wan mmgp+GPU-VAE class; see docs/design/media/ltx-t2v.md
+	ltxDefaultMinHostGiB     = 12 // Wan mmgp+GPU-VAE class; see docs/design/media/ltx-t2v.md
 )
 
 type wanVideoJobPayload struct {
@@ -183,7 +211,122 @@ func (s *Server) VideoCreateHandler(c *gin.Context) {
 	}
 
 	var keyframeDir string
-	if len(keyframeLabels) > 0 {
+	if (isWanA14BI2VProfile(cfg.Profile) || isHunyuan15I2VProfile(cfg.Profile)) && media.OptionString(req.Options, "reference_image") != "" {
+		a14bSession, referLabel, aerr := media.ParseA14BImageRef(req.Options)
+		if aerr != nil {
+			c.JSON(http.StatusBadRequest, openai.NewError(http.StatusBadRequest, aerr.Error()))
+			return
+		}
+		store := getMediaStore()
+		labels := []string{referLabel}
+		_, metas, missing, rerr := store.ResolveMany(a14bSession, labels)
+		if rerr != nil {
+			c.JSON(http.StatusBadRequest, openai.NewError(http.StatusBadRequest, rerr.Error()))
+			return
+		}
+		if len(missing) > 0 {
+			c.JSON(http.StatusBadRequest, openai.NewMediaMissingError(a14bSession, missing))
+			return
+		}
+		refKindMsg := "wan2.2-i2v-a14b reference_image must be an image"
+		stagingPrefix := "a14b"
+		if isHunyuan15I2VProfile(cfg.Profile) {
+			refKindMsg = "hunyuanvideo-1.5-i2v reference_image must be an image"
+			stagingPrefix = "hunyuan"
+		}
+		if metas[0].Kind != media.KindImage {
+			c.JSON(http.StatusBadRequest, openai.NewMediaTypeMismatchError(a14bSession, []string{referLabel}, refKindMsg))
+			return
+		}
+		stagingID := fmt.Sprintf("%s-%d", stagingPrefix, time.Now().UnixNano())
+		keyframeDir = filepath.Join(videoArtifactRoot(), "keyframes", stagingID)
+		missing, err = store.Materialize(a14bSession, labels, keyframeDir)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, openai.NewError(http.StatusInternalServerError, err.Error()))
+			return
+		}
+		if len(missing) > 0 {
+			_ = os.RemoveAll(keyframeDir)
+			c.JSON(http.StatusBadRequest, openai.NewMediaMissingError(a14bSession, missing))
+			return
+		}
+	} else if isWanDancerProfile(cfg.Profile) {
+		dancerSession, referLabel, musicLabel, aerr := media.ParseDancerMediaRefs(req.Options)
+		if aerr != nil {
+			c.JSON(http.StatusBadRequest, openai.NewError(http.StatusBadRequest, aerr.Error()))
+			return
+		}
+		store := getMediaStore()
+		labels := []string{referLabel, musicLabel}
+		_, metas, missing, rerr := store.ResolveMany(dancerSession, labels)
+		if rerr != nil {
+			c.JSON(http.StatusBadRequest, openai.NewError(http.StatusBadRequest, rerr.Error()))
+			return
+		}
+		if len(missing) > 0 {
+			c.JSON(http.StatusBadRequest, openai.NewMediaMissingError(dancerSession, missing))
+			return
+		}
+		if metas[0].Kind != media.KindImage {
+			c.JSON(http.StatusBadRequest, openai.NewMediaTypeMismatchError(dancerSession, []string{referLabel}, "wan dancer reference_image must be an image"))
+			return
+		}
+		if metas[1].Kind != media.KindAudio {
+			c.JSON(http.StatusBadRequest, openai.NewMediaTypeMismatchError(dancerSession, []string{musicLabel}, "wan dancer music must be audio"))
+			return
+		}
+		stagingID := fmt.Sprintf("dancer-%d", time.Now().UnixNano())
+		keyframeDir = filepath.Join(videoArtifactRoot(), "keyframes", stagingID)
+		// Materialize order: 000 = reference image, 001 = music.
+		missing, err = store.Materialize(dancerSession, labels, keyframeDir)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, openai.NewError(http.StatusInternalServerError, err.Error()))
+			return
+		}
+		if len(missing) > 0 {
+			_ = os.RemoveAll(keyframeDir)
+			c.JSON(http.StatusBadRequest, openai.NewMediaMissingError(dancerSession, missing))
+			return
+		}
+	} else if isWanAnimateFamilyProfile(cfg.Profile) {
+		animateSession, referLabel, drivingLabel, aerr := media.ParseAnimateMediaRefs(req.Options)
+		if aerr != nil {
+			c.JSON(http.StatusBadRequest, openai.NewError(http.StatusBadRequest, aerr.Error()))
+			return
+		}
+		store := getMediaStore()
+		labels := []string{referLabel, drivingLabel}
+		_, metas, missing, rerr := store.ResolveMany(animateSession, labels)
+		if rerr != nil {
+			c.JSON(http.StatusBadRequest, openai.NewError(http.StatusBadRequest, rerr.Error()))
+			return
+		}
+		if len(missing) > 0 {
+			c.JSON(http.StatusBadRequest, openai.NewMediaMissingError(animateSession, missing))
+			return
+		}
+		if metas[0].Kind != media.KindImage {
+			c.JSON(http.StatusBadRequest, openai.NewMediaTypeMismatchError(animateSession, []string{referLabel}, "wan animate reference_image must be an image"))
+			return
+		}
+		if metas[1].Kind != media.KindVideo {
+			c.JSON(http.StatusBadRequest, openai.NewMediaTypeMismatchError(animateSession, []string{drivingLabel}, "wan animate driving_video must be a video"))
+			return
+		}
+		stagingID := fmt.Sprintf("anim-%d", time.Now().UnixNano())
+		keyframeDir = filepath.Join(videoArtifactRoot(), "keyframes", stagingID)
+		// Materialize order: 000 = reference image, 001 = driving video.
+		missing, err = store.Materialize(animateSession, labels, keyframeDir)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, openai.NewError(http.StatusInternalServerError, err.Error()))
+			return
+		}
+		if len(missing) > 0 {
+			_ = os.RemoveAll(keyframeDir)
+			c.JSON(http.StatusBadRequest, openai.NewMediaMissingError(animateSession, missing))
+			return
+		}
+	} else if len(keyframeLabels) > 0 {
 		store := getMediaStore()
 		paths, metas, missing, err := store.ResolveMany(mediaSession, keyframeLabels)
 		if err != nil {
@@ -203,8 +346,8 @@ func (s *Server) VideoCreateHandler(c *gin.Context) {
 			}
 		}
 		if len(bad) > 0 {
-			// WHY reject video here: Wan TI2V keyframes are stills; kind=video is reserved for morph.
-			c.JSON(http.StatusBadRequest, openai.NewMediaTypeMismatchError(mediaSession, bad, "wan keyframes must be images; upload video clips only for future video-morph backends"))
+			// WHY reject video here: Wan TI2V keyframes are stills; kind=video is reserved for morph / animate driving.
+			c.JSON(http.StatusBadRequest, openai.NewMediaTypeMismatchError(mediaSession, bad, "wan keyframes must be images; upload video clips for animate driving_video"))
 			return
 		}
 		stagingID := fmt.Sprintf("kf-%d", time.Now().UnixNano())
@@ -263,7 +406,7 @@ func (s *Server) VideoCreateHandler(c *gin.Context) {
 	}
 
 	createdAt := time.Now().UTC()
-	payload, err := buildVideoJobPayload(backend, m.Config, cfg, req.Model, req.Prompt, seed, createdAt, keyframeDir)
+	payload, err := buildVideoJobPayload(backend, m.Config, cfg, req.Model, req.Prompt, seed, createdAt, keyframeDir, req.Options)
 	if err != nil {
 		if keyframeDir != "" {
 			_ = os.RemoveAll(keyframeDir)
@@ -330,18 +473,245 @@ func validateWanKeyframes(profile string, labels []string) error {
 		return nil
 	}
 	p := strings.ToLower(strings.TrimSpace(profile))
-	if strings.Contains(p, "ti2v") || strings.HasPrefix(p, "wan2.2") {
+	if isWanDancerProfile(p) {
+		return errors.New("keyframes are not supported for wan-dancer-14b; use options.reference_image and options.music")
+	}
+	if isWanAnimateFamilyProfile(p) {
+		return errors.New("keyframes are not supported for wan animate profiles; use options.reference_image and options.driving_video")
+	}
+	if isWanA14BMLXProfile(p) || isWanA14BT2VCudaProfile(p) || isHunyuan15T2VCudaProfile(p) || isHunyuan15MLXProfile(p) {
+		return fmt.Errorf("keyframes are not supported for %s (text-to-video)", profile)
+	}
+	if isWanA14BI2VProfile(p) {
+		if len(labels) != 1 {
+			return errors.New("wan2.2-i2v-a14b accepts a single keyframe still (or options.reference_image)")
+		}
+		return nil
+	}
+	if isHunyuan15I2VProfile(p) {
+		if len(labels) != 1 {
+			return errors.New("hunyuanvideo-1.5-i2v accepts a single keyframe still (or options.reference_image)")
+		}
+		return nil
+	}
+	if isWanTI2VProfile(p) {
 		return nil
 	}
 	// WHY: wan2.1-t2v has no start-image path; keyframes would be silently ignored otherwise.
 	return fmt.Errorf("keyframes require a TI2V profile (e.g. wan2.2-ti2v-5b); %q is text-to-video only", profile)
 }
 
+// isWanAnimateProfile is Wan2.2-Animate-14B (pose preprocess + generate.py animate-14B).
+func isWanAnimateProfile(profile string) bool {
+	p := strings.ToLower(strings.TrimSpace(profile))
+	return p == wanProfile22Animate14B
+}
+
+// isWanAnimate2Profile is Wan2.2-Animate-2-14B (Wan-Animate-2 demo; no pose preprocess).
+func isWanAnimate2Profile(profile string) bool {
+	p := strings.ToLower(strings.TrimSpace(profile))
+	return p == wanProfile22Animate2_14B || strings.HasPrefix(p, "wan2.2-animate-2")
+}
+
+// isWanDancerProfile is Wan-Dancer-14B (music-to-dance; global then local torchrun).
+func isWanDancerProfile(profile string) bool {
+	p := strings.ToLower(strings.TrimSpace(profile))
+	return p == wanProfileDancer14B || strings.HasPrefix(p, "wan-dancer")
+}
+
+// isWanAnimateFamilyProfile covers both Animate-14B and Animate-2 media contracts.
+func isWanAnimateFamilyProfile(profile string) bool {
+	return isWanAnimateProfile(profile) || isWanAnimate2Profile(profile)
+}
+
+func parseStrictWxH(size string) (w, h int, ok bool) {
+	s := strings.ToLower(strings.TrimSpace(size))
+	s = strings.ReplaceAll(s, "*", "x")
+	parts := strings.Split(s, "x")
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	wi, errW := strconv.Atoi(parts[0])
+	hi, errH := strconv.Atoi(parts[1])
+	if errW != nil || errH != nil || wi <= 0 || hi <= 0 {
+		return 0, 0, false
+	}
+	return wi, hi, true
+}
+
+func validateWanAnimatePlan(cfg model.VideoGenerationConfig, opts map[string]any) error {
+	if opts != nil {
+		if _, ok := opts["keyframes"]; ok {
+			return errors.New("keyframes are not supported for wan2.2-animate-14b; use options.reference_image and options.driving_video")
+		}
+	}
+	mode := strings.ToLower(strings.TrimSpace(media.OptionString(opts, "animate_mode")))
+	if mode == "" {
+		mode = "animation"
+	}
+	if mode != "animation" && mode != "replacement" {
+		return fmt.Errorf("options.animate_mode must be \"animation\" or \"replacement\" (got %q)", mode)
+	}
+	if cfg.Frames > 0 && cfg.Frames%4 != 1 {
+		return fmt.Errorf("options.frames must be 4n+1 for animate (got %d; default 77)", cfg.Frames)
+	}
+	refert := 1
+	if opts != nil {
+		if v, ok := opts["refert_num"]; ok {
+			refert = intFromAny(v, 1)
+		}
+	}
+	if refert != 1 && refert != 5 {
+		return fmt.Errorf("options.refert_num must be 1 or 5 (got %d)", refert)
+	}
+	if err := validateWanAnimateMaxSeconds(opts); err != nil {
+		return err
+	}
+	if runtime.GOOS == "darwin" {
+		return errors.New("wan2.2-animate-14b requires CUDA; Darwin/Metal is not supported")
+	}
+	return nil
+}
+
+func validateWanAnimateMaxSeconds(opts map[string]any) error {
+	maxSec := wanAnimateDefaultMaxSec
+	if opts != nil {
+		if v, ok := opts["max_seconds"]; ok {
+			maxSec = intFromAny(v, wanAnimateDefaultMaxSec)
+		}
+	}
+	if maxSec <= 0 {
+		return fmt.Errorf("options.max_seconds must be positive (got %d)", maxSec)
+	}
+	if maxSec > wanAnimateMaxSecondsCap {
+		return fmt.Errorf("options.max_seconds must be <= %d (got %d); long driving clips pin the GPU for many 14B windows", wanAnimateMaxSecondsCap, maxSec)
+	}
+	return nil
+}
+
+func validateWanAnimate2Plan(cfg model.VideoGenerationConfig, opts map[string]any) error {
+	if opts != nil {
+		if _, ok := opts["keyframes"]; ok {
+			return errors.New("keyframes are not supported for wan2.2-animate-2-14b; use options.reference_image and options.driving_video")
+		}
+		if mode := strings.ToLower(strings.TrimSpace(media.OptionString(opts, "animate_mode"))); mode != "" {
+			return errors.New("options.animate_mode is not used for wan2.2-animate-2-14b")
+		}
+		if _, ok := opts["refert_num"]; ok {
+			return errors.New("options.refert_num is not used for wan2.2-animate-2-14b")
+		}
+	}
+	if err := validateWanAnimateMaxSeconds(opts); err != nil {
+		return err
+	}
+	if runtime.GOOS == "darwin" {
+		return errors.New("wan2.2-animate-2-14b requires CUDA; Darwin/Metal is not supported")
+	}
+	w, h := parseWxH(cfg.Size)
+	gpus, _ := wanAnimate2GPUInventory()
+	return wanAnimate2SizeOK(gpus, w, h)
+}
+
+// wanAnimate2SizeOK enforces the published multi-GPU recipes (2×A800 ≤480p, 8×A800 @720p).
+// Pure helper so tests cover it without Darwin short-circuiting validateWanAnimate2Plan.
+func wanAnimate2SizeOK(gpus, w, h int) error {
+	if gpus <= 0 {
+		return nil // GPU presence/VRAM is admit (503); size gate needs a count
+	}
+	if gpus < wanAnimate2MinGPUs {
+		return fmt.Errorf("wan2.2-animate-2-14b needs ≥%d GPUs (published 2×A800 @480p / 8×A800 @720p); got %d — a single card materializes the unsharded DiT", wanAnimate2MinGPUs, gpus)
+	}
+	area := w * h
+	if gpus < wanAnimate2MinGPUs720p && area > wanAnimate2MaxArea2GPU {
+		return fmt.Errorf("wan2.2-animate-2-14b with %d GPU(s) is limited to ≤832x480 (2×A800 480p recipe); got %dx%d — use 8+ GPUs for 720p or lower size", gpus, w, h)
+	}
+	return nil
+}
+
+func validateWanDancerPlan(cfg model.VideoGenerationConfig, opts map[string]any) error {
+	if opts != nil {
+		if _, ok := opts["keyframes"]; ok {
+			return errors.New("keyframes are not supported for wan-dancer-14b; use options.reference_image and options.music")
+		}
+		if mode := strings.ToLower(strings.TrimSpace(media.OptionString(opts, "animate_mode"))); mode != "" {
+			return errors.New("options.animate_mode is not used for wan-dancer-14b")
+		}
+		if _, ok := opts["refert_num"]; ok {
+			return errors.New("options.refert_num is not used for wan-dancer-14b")
+		}
+		if _, ok := opts["driving_video"]; ok {
+			return errors.New("options.driving_video is not used for wan-dancer-14b; use options.music")
+		}
+	}
+	if err := validateWanDancerMaxSeconds(opts); err != nil {
+		return err
+	}
+	if err := validateWanDancerDanceStyle(opts); err != nil {
+		return err
+	}
+	if runtime.GOOS == "darwin" {
+		return errors.New("wan-dancer-14b requires CUDA; Darwin/Metal is not supported")
+	}
+	// Exact world_size==8 is a client/config error (400); VRAM class is admit (503).
+	gpus, _ := wanDancerGPUInventory()
+	if gpus != wanDancerExactGPUs {
+		return fmt.Errorf("wan-dancer-14b requires exactly %d CUDA GPUs (published 8×A800; global stage asserts world_size==8); got %d", wanDancerExactGPUs, gpus)
+	}
+	_ = cfg
+	return nil
+}
+
+func validateWanDancerMaxSeconds(opts map[string]any) error {
+	maxSec := wanDancerDefaultMaxSec
+	if opts != nil {
+		if v, ok := opts["max_seconds"]; ok {
+			maxSec = intFromAny(v, wanDancerDefaultMaxSec)
+		}
+	}
+	if maxSec < wanDancerMinSeconds {
+		return fmt.Errorf("options.max_seconds must be ≥%d (one local window is 149 frames @ 30fps; got %d)", wanDancerMinSeconds, maxSec)
+	}
+	if maxSec > wanDancerMaxSecondsCap {
+		return fmt.Errorf("options.max_seconds must be ≤%d (got %d)", wanDancerMaxSecondsCap, maxSec)
+	}
+	return nil
+}
+
+var wanDancerDanceStyles = map[string]struct{}{
+	"kpop": {}, "chinese": {}, "street": {}, "tap": {}, "latin": {},
+}
+
+func validateWanDancerDanceStyle(opts map[string]any) error {
+	style := strings.ToLower(strings.TrimSpace(media.OptionString(opts, "dance_style")))
+	if style == "" {
+		return nil
+	}
+	if _, ok := wanDancerDanceStyles[style]; !ok {
+		return fmt.Errorf("options.dance_style must be kpop, chinese, street, tap, or latin (got %q)", style)
+	}
+	return nil
+}
+
+func parseWxH(size string) (int, int) {
+	s := strings.ToLower(strings.TrimSpace(size))
+	s = strings.ReplaceAll(s, "*", "x")
+	parts := strings.Split(s, "x")
+	if len(parts) != 2 {
+		return 720, 1280
+	}
+	w, errW := strconv.Atoi(parts[0])
+	h, errH := strconv.Atoi(parts[1])
+	if errW != nil || errH != nil || w <= 0 || h <= 0 {
+		return 720, 1280
+	}
+	return w, h
+}
+
 // buildVideoJobPayload dispatches by video_generation backend.
-func buildVideoJobPayload(backend string, cfg model.ConfigV2, vcfg model.VideoGenerationConfig, modelName, prompt string, seed *int64, submittedAt time.Time, keyframeDir string) (wanVideoJobPayload, error) {
+func buildVideoJobPayload(backend string, cfg model.ConfigV2, vcfg model.VideoGenerationConfig, modelName, prompt string, seed *int64, submittedAt time.Time, keyframeDir string, opts map[string]any) (wanVideoJobPayload, error) {
 	switch backend {
 	case model.BackendWan:
-		return buildWanVideoPayload(cfg, vcfg, modelName, prompt, seed, submittedAt, keyframeDir)
+		return buildWanVideoPayload(cfg, vcfg, modelName, prompt, seed, submittedAt, keyframeDir, opts)
 	case model.BackendLTX:
 		return buildLtxVideoPayload(cfg, vcfg, modelName, prompt, seed, submittedAt, keyframeDir)
 	case model.BackendH3:
@@ -349,6 +719,8 @@ func buildVideoJobPayload(backend string, cfg model.ConfigV2, vcfg model.VideoGe
 			return buildH3Wan2gpPayload(cfg, vcfg, modelName, prompt, seed, submittedAt)
 		}
 		return buildH3VideoPayload(cfg, vcfg, modelName, prompt, seed, submittedAt)
+	case model.BackendHunyuan:
+		return buildHunyuanVideoPayload(cfg, vcfg, modelName, prompt, seed, submittedAt, keyframeDir)
 	case model.BackendRIFE:
 		return wanVideoJobPayload{}, errors.New("rife backend is not implemented yet")
 	default:
@@ -532,6 +904,8 @@ func resolveVideoGenerationConfig(m *Model, req openai.VideoCreateRequest) (mode
 		}
 	}
 	cfg.Frames = clampWanFrames(cfg, cfg.Frames, manifestFrames)
+	applyHunyuan15Defaults(&cfg)
+	applyWanA14BDefaults(&cfg)
 	if isLtxProfile(cfg.Profile) {
 		cfg.Frames = clampLtxFrames(cfg, cfg.Frames, manifestFrames)
 	}
@@ -560,6 +934,12 @@ func resolveVideoGenerationConfig(m *Model, req openai.VideoCreateRequest) (mode
 			cfg.Frames = h3Wan2GPDefaultFrames
 		} else if isH3VideoCliProfile(cfg.Profile) {
 			cfg.Frames = h3TinyFrames
+		} else if isWanDancerProfile(cfg.Profile) {
+			cfg.Frames = 149
+		} else if isWanAnimate2Profile(cfg.Profile) {
+			cfg.Frames = 81
+		} else if isWanAnimateProfile(cfg.Profile) {
+			cfg.Frames = 77
 		} else {
 			cfg.Frames = 49
 		}
@@ -585,6 +965,12 @@ func resolveVideoGenerationConfig(m *Model, req openai.VideoCreateRequest) (mode
 			} else {
 				cfg.Steps = h3TinyDefaultSteps
 			}
+		} else if isWanDancerProfile(cfg.Profile) {
+			cfg.Steps = wanDancerGlobalSteps
+		} else if isWanAnimate2Profile(cfg.Profile) {
+			cfg.Steps = 40
+		} else if isWanAnimateProfile(cfg.Profile) {
+			cfg.Steps = 20
 		} else {
 			cfg.Steps = 25
 		}
@@ -610,6 +996,12 @@ func resolveVideoGenerationConfig(m *Model, req openai.VideoCreateRequest) (mode
 			} else {
 				cfg.Size = h3TinySize
 			}
+		} else if isWanDancerProfile(cfg.Profile) {
+			cfg.Size = "720x1280"
+		} else if isWanAnimate2Profile(cfg.Profile) {
+			cfg.Size = "720x1280"
+		} else if isWanAnimateProfile(cfg.Profile) {
+			cfg.Size = "1280x720"
 		} else {
 			cfg.Size = "832x480"
 		}
@@ -622,6 +1014,9 @@ func resolveVideoGenerationConfig(m *Model, req openai.VideoCreateRequest) (mode
 // Without t5_cpu, Wan moves T5-XXL to CUDA after loading DiT and OOMs on ~16GB cards.
 func applyWan16gVRAMDefaults(cfg *model.VideoGenerationConfig) {
 	if cfg.VRAMTier != "16g" {
+		return
+	}
+	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(cfg.Profile)), "wan") {
 		return
 	}
 	cfg.T5CPU = true
@@ -640,12 +1035,13 @@ func wanForceSDPA(cfg model.VideoGenerationConfig) string {
 	return "0"
 }
 
-// wanUnloadT5 releases T5-XXL from host RAM after prompt encode (~11G). Default on for 16g tier.
+// wanUnloadT5 releases T5-XXL from host RAM after prompt encode (~11G). Default on for 16g tier
+// and for Animate-14B (24g DiT-on-GPU still needs host headroom for pose/ONNX).
 func wanUnloadT5(cfg model.VideoGenerationConfig) string {
 	if v := strings.TrimSpace(envconfig.Var("ZEROLLAMA_WAN_UNLOAD_T5")); v != "" {
 		return v
 	}
-	if cfg.VRAMTier == "16g" {
+	if cfg.VRAMTier == "16g" || isWanAnimateProfile(cfg.Profile) {
 		return "1"
 	}
 	return "0"
@@ -723,7 +1119,10 @@ func lastStillInDir(dir string) string {
 
 func isWanTI2VProfile(profile string) bool {
 	p := strings.ToLower(strings.TrimSpace(profile))
-	return p == wanProfile22TI2V5B || strings.Contains(p, "ti2v")
+	if isWanAnimateFamilyProfile(p) {
+		return false
+	}
+	return p == wanProfile22TI2V5B || (strings.HasPrefix(p, "wan") && strings.Contains(p, "ti2v"))
 }
 
 func isLtxProfile(profile string) bool {
@@ -733,7 +1132,11 @@ func isLtxProfile(profile string) bool {
 
 func isLtxMLXProfile(profile string) bool {
 	p := strings.ToLower(strings.TrimSpace(profile))
-	return p == ltxProfile2BMlx || p == ltxProfile13BMlx || strings.Contains(p, "mlx")
+	if p == ltxProfile2BMlx || p == ltxProfile13BMlx {
+		return true
+	}
+	// "mlx" alone also matches Wan A14B and Hunyuan MLX tags.
+	return strings.HasPrefix(p, "ltx") && strings.Contains(p, "mlx")
 }
 
 func isLtxMLX13BProfile(profile string) bool {
@@ -741,7 +1144,7 @@ func isLtxMLX13BProfile(profile string) bool {
 	if !isLtxMLXProfile(p) {
 		return false
 	}
-	return p == ltxProfile13BMlx || strings.Contains(p, "13b")
+	return p == ltxProfile13BMlx || strings.Contains(p, "-13b") || strings.Contains(p, "_13b")
 }
 
 func isLtxMLXJob(vcfg model.VideoGenerationConfig) bool {
@@ -769,9 +1172,7 @@ func isLtx25Profile(profile string) bool {
 	}
 	return p == ltxProfile25Distill ||
 		strings.HasPrefix(p, "ltx2.5") ||
-		strings.HasPrefix(p, "ltx2_25") ||
-		strings.Contains(p, "ltx2.5") ||
-		strings.Contains(p, "ltx2_25")
+		strings.HasPrefix(p, "ltx2_25")
 }
 
 func isLtx2BProfile(profile string) bool {
@@ -780,7 +1181,7 @@ func isLtx2BProfile(profile string) bool {
 	}
 	p := strings.ToLower(strings.TrimSpace(profile))
 	// LTXV 2B only — must not match ltx2* (LTX-2.x) via bare "2b" substring.
-	return p == ltxProfile2BDistill || strings.HasPrefix(p, "ltxv-2b") || strings.Contains(p, "ltxv_2b")
+	return p == ltxProfile2BDistill || strings.HasPrefix(p, "ltxv-2b") || strings.Contains(p, "ltxv_2b") || strings.Contains(p, "ltxv-2b")
 }
 
 func isH3Profile(profile string) bool {
@@ -794,8 +1195,7 @@ func isH3VideoCliProfile(profile string) bool {
 
 func isH3Wan2GPProfile(profile string) bool {
 	p := strings.ToLower(strings.TrimSpace(profile))
-	return p == h3ProfileFL2VAFull || p == h3ProfileFL2VAPruned ||
-		strings.Contains(p, "fl2va") || strings.HasPrefix(p, "h3-fl2va")
+	return p == h3ProfileFL2VAFull || p == h3ProfileFL2VAPruned || strings.HasPrefix(p, "h3-fl2va")
 }
 
 func isH3Wan2GPJob(vcfg model.VideoGenerationConfig) bool {
@@ -807,7 +1207,7 @@ func isH3Wan2GPJob(vcfg model.VideoGenerationConfig) bool {
 
 func isH3Canvas768(profile string) bool {
 	p := strings.ToLower(strings.TrimSpace(profile))
-	return p == h3Profile768T2VA || (strings.Contains(p, "768") && !isH3Wan2GPProfile(p))
+	return p == h3Profile768T2VA || (strings.HasPrefix(p, "h3-") && strings.Contains(p, "768") && !isH3Wan2GPProfile(p))
 }
 
 // clampLtxFrames: LTXV wants frames = 17 + 8*k (handler frames_minimum/steps). Cap 16g.
@@ -838,10 +1238,13 @@ func clampLtxFrames(cfg model.VideoGenerationConfig, frames, manifestFrames int)
 	return 17 + ((frames-17)/8)*8
 }
 
-// clampWanFrames caps request options on 16g tiers—Wan OOMs are expensive (30+ min lost).
+// clampWanFrames caps Wan 16g requests. Hunyuan, LTX, and H3 keep their own caps:
+// a non-Wan profile with vram_tier 16g must not inherit Wan's 49-frame ceiling.
 func clampWanFrames(cfg model.VideoGenerationConfig, frames, manifestFrames int) int {
-	// frames <= 0 means "unset"; caller applies manifest/default after clamping.
 	if frames <= 0 {
+		return frames
+	}
+	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(cfg.Profile)), "wan") {
 		return frames
 	}
 	if cfg.VRAMTier != "16g" {
@@ -858,7 +1261,7 @@ func clampWanFrames(cfg model.VideoGenerationConfig, frames, manifestFrames int)
 }
 
 func wan16gDefaultMaxFrames(profile string) int {
-	if profile == wanProfile22TI2V5B {
+	if profile == wanProfile22TI2V5B || isWanA14BCudaProfile(profile) {
 		return wan22MaxFrames16g
 	}
 	return 49
@@ -877,6 +1280,33 @@ func intFromAny(v any, def int) int {
 		return int(n)
 	case string:
 		n, err := strconv.Atoi(t)
+		if err != nil {
+			return def
+		}
+		return n
+	default:
+		return def
+	}
+}
+
+func floatFromAny(v any, def float64) float64 {
+	switch t := v.(type) {
+	case float64:
+		return t
+	case float32:
+		return float64(t)
+	case int:
+		return float64(t)
+	case int64:
+		return float64(t)
+	case json.Number:
+		n, err := t.Float64()
+		if err != nil {
+			return def
+		}
+		return n
+	case string:
+		n, err := strconv.ParseFloat(t, 64)
 		if err != nil {
 			return def
 		}
@@ -920,9 +1350,17 @@ func wanVideoJobMeta(payload json.RawMessage) (modelName, size string) {
 // buildWanVideoPayload turns a manifest + request into run_script data.
 // {job_id} in output paths is expanded in Python when the job starts—Go does not know the id yet.
 // PythonBin/WAN_* point at the Wan venv because the embedded training interpreter lacks Wan deps.
-func buildWanVideoPayload(cfg model.ConfigV2, vcfg model.VideoGenerationConfig, modelName, prompt string, seed *int64, submittedAt time.Time, keyframeDir string) (wanVideoJobPayload, error) {
+func buildWanVideoPayload(cfg model.ConfigV2, vcfg model.VideoGenerationConfig, modelName, prompt string, seed *int64, submittedAt time.Time, keyframeDir string, opts map[string]any) (wanVideoJobPayload, error) {
 	if strings.TrimSpace(prompt) == "" {
 		return wanVideoJobPayload{}, errors.New("prompt is required")
+	}
+
+	// A14B never goes through video-cli --family wan (Wan 2.1 1.3B client) or generate.py.
+	if isWanA14BMLXProfile(vcfg.Profile) {
+		return buildWanA14BMLXPayload(cfg, vcfg, modelName, prompt, seed, submittedAt)
+	}
+	if isWanA14BCudaProfile(vcfg.Profile) {
+		return buildWanA14BCudaPayload(cfg, vcfg, modelName, prompt, seed, submittedAt, keyframeDir)
 	}
 
 	repo, err := trainingworker.RepoRoot()
@@ -954,21 +1392,47 @@ func buildWanVideoPayload(cfg model.ConfigV2, vcfg model.VideoGenerationConfig, 
 		return wanVideoJobPayload{}, fmt.Errorf("wan wrapper script not found at %s", scriptPath)
 	}
 
-	wanRepo := expandUserPath(modality.PathFor(cfg, "wan_repo"))
-	wanCkpt := expandUserPath(modality.PathFor(cfg, "wan_ckpt_dir"))
-	if wanRepo == "" || wanCkpt == "" {
-		return wanVideoJobPayload{}, errors.New("backend_paths.wan_repo and backend_paths.wan_ckpt_dir are required")
+	animate2 := isWanAnimate2Profile(vcfg.Profile)
+	dancer := isWanDancerProfile(vcfg.Profile)
+	var wanRepo, wanCkpt, wanVenv string
+	switch {
+	case dancer:
+		wanRepo = expandUserPath(modality.PathFor(cfg, "wan_dancer_repo"))
+		wanCkpt = expandUserPath(modality.PathFor(cfg, "wan_dancer_ckpt"))
+		wanVenv = expandUserPath(modality.PathFor(cfg, "wan_dancer_venv"))
+		if wanRepo == "" || wanCkpt == "" {
+			return wanVideoJobPayload{}, errors.New("backend_paths.wan_dancer_repo and backend_paths.wan_dancer_ckpt are required")
+		}
+		if wanVenv == "" {
+			wanVenv = filepath.Join(filepath.Dir(wanRepo), "venv-dancer")
+		}
+	case animate2:
+		wanRepo = expandUserPath(modality.PathFor(cfg, "wan_animate2_repo"))
+		wanCkpt = expandUserPath(modality.PathFor(cfg, "wan_animate2_ckpt"))
+		wanVenv = expandUserPath(modality.PathFor(cfg, "wan_animate2_venv"))
+		if wanRepo == "" || wanCkpt == "" {
+			return wanVideoJobPayload{}, errors.New("backend_paths.wan_animate2_repo and backend_paths.wan_animate2_ckpt are required")
+		}
+		if wanVenv == "" {
+			wanVenv = filepath.Join(filepath.Dir(wanRepo), "venv-animate2")
+		}
+	default:
+		wanRepo = expandUserPath(modality.PathFor(cfg, "wan_repo"))
+		wanCkpt = expandUserPath(modality.PathFor(cfg, "wan_ckpt_dir"))
+		if wanRepo == "" || wanCkpt == "" {
+			return wanVideoJobPayload{}, errors.New("backend_paths.wan_repo and backend_paths.wan_ckpt_dir are required")
+		}
+		wanVenv = expandUserPath(modality.PathFor(cfg, "wan_venv"))
+		if wanVenv == "" {
+			// install_wan_video.sh uses $WAN_ROOT/venv with repos under $WAN_ROOT/Wan2.1
+			wanVenv = filepath.Join(filepath.Dir(wanRepo), "venv")
+		}
 	}
 	if st, err := os.Stat(wanCkpt); err != nil || !st.IsDir() {
 		return wanVideoJobPayload{}, fmt.Errorf("Wan checkpoint dir missing at %s — reinstall with: ./scripts/video/install_wan_video.sh --profile %s", wanCkpt, wanInstallProfile(vcfg.Profile))
 	}
 	if !wanCkptLooksPopulated(wanCkpt) {
 		return wanVideoJobPayload{}, fmt.Errorf("Wan checkpoint dir at %s has no weight files (.pth/.safetensors) — reinstall with: ./scripts/video/install_wan_video.sh --profile %s", wanCkpt, wanInstallProfile(vcfg.Profile))
-	}
-	wanVenv := expandUserPath(modality.PathFor(cfg, "wan_venv"))
-	if wanVenv == "" {
-		// install_wan_video.sh uses $WAN_ROOT/venv with repos under $WAN_ROOT/Wan2.1
-		wanVenv = filepath.Join(filepath.Dir(wanRepo), "venv")
 	}
 	pythonBin := filepath.Join(wanVenv, "bin", "python3")
 	if !useWanC {
@@ -1034,10 +1498,17 @@ func buildWanVideoPayload(cfg model.ConfigV2, vcfg model.VideoGenerationConfig, 
 	if gguf := expandUserPath(modality.PathFor(cfg, "wan_gguf_path")); gguf != "" {
 		env["WAN_GGUF_PATH"] = gguf
 	}
-	if strings.HasPrefix(strings.ToLower(vcfg.Profile), "wan2.2") {
+	if strings.HasPrefix(strings.ToLower(vcfg.Profile), "wan2.2") && !animate2 && !dancer {
 		env["WAN_CONVERT_MODEL_DTYPE"] = "true"
 	}
-	if keyframeDir != "" {
+	switch {
+	case dancer:
+		applyWanDancerJobEnv(env, vcfg, opts, keyframeDir)
+	case animate2:
+		applyWanAnimate2JobEnv(env, vcfg, opts, keyframeDir)
+	case isWanAnimateProfile(vcfg.Profile):
+		applyWanAnimateJobEnv(env, opts, keyframeDir)
+	case keyframeDir != "":
 		env["VIDEO_KEYFRAME_DIR"] = keyframeDir
 		env["WAN_KEYFRAME_DIR"] = keyframeDir
 		env["VIDEO_CLEANUP_KEYFRAME_DIR"] = "1"
@@ -1059,6 +1530,228 @@ func buildWanVideoPayload(cfg model.ConfigV2, vcfg model.VideoGenerationConfig, 
 		VideoSize:   vcfg.Size,
 	}
 	return payload, nil
+}
+
+// applyWanDancerJobEnv sets env for Wan-Dancer-14B (music-to-dance; global then local torchrun).
+// Materialize order is 000=reference image, 001=music. Prompt is the dance caption.
+func applyWanDancerJobEnv(env map[string]string, vcfg model.VideoGenerationConfig, opts map[string]any, stagingDir string) {
+	env["WAN_VAE_CPU"] = "0"
+	env["WAN_ALLOW_GPU_VAE"] = "1"
+	env["WAN_MMGP"] = "0"
+	env["WAN_UNLOAD_T5"] = "0"
+	env["WAN_FORCE_SDPA"] = "0"
+	delete(env, "WAN_MMGP_PROFILE")
+	delete(env, "WAN_MMGP_QUANTIZE")
+	delete(env, "WAN_ANIMATE_MODE")
+	delete(env, "WAN_REFERT_NUM")
+	delete(env, "WAN_DRIVING_VIDEO")
+	delete(env, "VIDEO_DRIVING_VIDEO")
+
+	// Global stage uses steps from the request/manifest (default 48); local is fixed at 24.
+	steps := vcfg.Steps
+	if steps <= 0 {
+		steps = wanDancerGlobalSteps
+	}
+	env["WAN_STEPS"] = strconv.Itoa(steps)
+	env["WAN_DANCER_GLOBAL_STEPS"] = strconv.Itoa(steps)
+	env["WAN_DANCER_LOCAL_STEPS"] = strconv.Itoa(wanDancerLocalSteps)
+	env["WAN_CFG_SCALE"] = strconv.Itoa(wanDancerCfgScale)
+	env["WAN_FRAMES"] = "149"
+	// API size is width×height; upstream CLI takes --width/--height (portrait 720×1280 → w=720 h=1280).
+	w, h := parseWxH(vcfg.Size)
+	if w <= 0 || h <= 0 {
+		w, h = 720, 1280
+	}
+	env["WAN_WIDTH"] = strconv.Itoa(w)
+	env["WAN_HEIGHT"] = strconv.Itoa(h)
+	env["WAN_SIZE"] = fmt.Sprintf("%dx%d", w, h)
+
+	maxSec := wanDancerDefaultMaxSec
+	if opts != nil {
+		if v, ok := opts["max_seconds"]; ok {
+			maxSec = intFromAny(v, wanDancerDefaultMaxSec)
+		}
+	}
+	if maxSec < wanDancerMinSeconds {
+		maxSec = wanDancerMinSeconds
+	}
+	if maxSec > wanDancerMaxSecondsCap {
+		maxSec = wanDancerMaxSecondsCap
+	}
+	env["WAN_MAX_SECONDS"] = strconv.Itoa(maxSec)
+
+	style := strings.ToLower(strings.TrimSpace(media.OptionString(opts, "dance_style")))
+	if style != "" {
+		env["WAN_DANCE_STYLE"] = style
+	}
+
+	// Seed defaults to 0 — upstream CLI marks --seed required.
+	if _, ok := env["WAN_SEED"]; !ok {
+		env["WAN_SEED"] = "0"
+		env["VIDEO_SEED"] = "0"
+	}
+
+	if stagingDir == "" {
+		return
+	}
+	env["VIDEO_KEYFRAME_DIR"] = stagingDir
+	env["WAN_KEYFRAME_DIR"] = stagingDir
+	env["VIDEO_CLEANUP_KEYFRAME_DIR"] = "1"
+	if refer := stagedFileWithPrefix(stagingDir, "000"); refer != "" {
+		env["WAN_REFER_IMAGE"] = refer
+		env["VIDEO_REFER_IMAGE"] = refer
+		env["WAN_IMAGE"] = refer
+		env["VIDEO_IMAGE"] = refer
+	}
+	if music := stagedFileWithPrefix(stagingDir, "001"); music != "" {
+		env["WAN_MUSIC"] = music
+		env["VIDEO_MUSIC"] = music
+	}
+}
+
+// applyWanAnimate2JobEnv sets env for Wan2.2-Animate-2-14B (demo CLI; no pose preprocess).
+// Materialize order is 000=reference image, 001=driving video. Prompt is the appearance caption.
+func applyWanAnimate2JobEnv(env map[string]string, vcfg model.VideoGenerationConfig, opts map[string]any, stagingDir string) {
+	env["WAN_VAE_CPU"] = "0"
+	env["WAN_ALLOW_GPU_VAE"] = "1"
+	env["WAN_MMGP"] = "0"
+	env["WAN_UNLOAD_T5"] = "0"
+	delete(env, "WAN_MMGP_PROFILE")
+	delete(env, "WAN_MMGP_QUANTIZE")
+	delete(env, "WAN_ANIMATE_MODE")
+	delete(env, "WAN_REFERT_NUM")
+
+	w, h := parseWxH(vcfg.Size)
+	env["WAN_WIDTH"] = strconv.Itoa(w)
+	env["WAN_HEIGHT"] = strconv.Itoa(h)
+	env["WAN_CLIP_LEN"] = strconv.Itoa(vcfg.Frames)
+	env["WAN_STEPS"] = strconv.Itoa(vcfg.Steps)
+
+	fps := wanAnimate2DefaultFPS
+	if opts != nil {
+		if v, ok := opts["fps"]; ok {
+			fps = intFromAny(v, wanAnimate2DefaultFPS)
+		}
+	}
+	if fps <= 0 {
+		fps = wanAnimate2DefaultFPS
+	}
+	env["WAN_FPS"] = strconv.Itoa(fps)
+
+	guide := wanAnimate2DefaultGuide
+	if opts != nil {
+		if v, ok := opts["sample_guide_scale"]; ok {
+			guide = floatFromAny(v, wanAnimate2DefaultGuide)
+		} else if v, ok := opts["guide_scale"]; ok {
+			guide = floatFromAny(v, wanAnimate2DefaultGuide)
+		}
+	}
+	env["WAN_SAMPLE_GUIDE_SCALE"] = strconv.FormatFloat(guide, 'f', -1, 64)
+
+	maxSec := wanAnimateDefaultMaxSec
+	if opts != nil {
+		if v, ok := opts["max_seconds"]; ok {
+			maxSec = intFromAny(v, wanAnimateDefaultMaxSec)
+		}
+	}
+	if maxSec <= 0 {
+		maxSec = wanAnimateDefaultMaxSec
+	}
+	env["WAN_MAX_SECONDS"] = strconv.Itoa(maxSec)
+
+	if stagingDir == "" {
+		return
+	}
+	env["VIDEO_KEYFRAME_DIR"] = stagingDir
+	env["WAN_KEYFRAME_DIR"] = stagingDir
+	env["VIDEO_CLEANUP_KEYFRAME_DIR"] = "1"
+	if refer := stagedFileWithPrefix(stagingDir, "000"); refer != "" {
+		env["WAN_REFER_IMAGE"] = refer
+		env["VIDEO_REFER_IMAGE"] = refer
+	}
+	if driving := stagedFileWithPrefix(stagingDir, "001"); driving != "" {
+		env["WAN_DRIVING_VIDEO"] = driving
+		env["VIDEO_DRIVING_VIDEO"] = driving
+	}
+}
+
+// applyWanAnimateJobEnv sets env for Wan2.2-Animate-14B (character still + driving video).
+// Materialize order is 000=reference image, 001=driving video.
+func applyWanAnimateJobEnv(env map[string]string, opts map[string]any, stagingDir string) {
+	env["WAN_VAE_CPU"] = "0"
+	env["WAN_ALLOW_GPU_VAE"] = "1"
+	env["WAN_UNLOAD_T5"] = "1"
+	env["WAN_MMGP"] = "0"
+	delete(env, "WAN_MMGP_PROFILE")
+	delete(env, "WAN_MMGP_QUANTIZE")
+
+	mode := strings.ToLower(strings.TrimSpace(media.OptionString(opts, "animate_mode")))
+	if mode == "" {
+		mode = "animation"
+	}
+	env["WAN_ANIMATE_MODE"] = mode
+
+	refert := 1
+	if opts != nil {
+		if v, ok := opts["refert_num"]; ok {
+			refert = intFromAny(v, 1)
+		}
+	}
+	env["WAN_REFERT_NUM"] = strconv.Itoa(refert)
+
+	fps := wanAnimateDefaultFPS
+	if opts != nil {
+		if v, ok := opts["fps"]; ok {
+			fps = intFromAny(v, wanAnimateDefaultFPS)
+		}
+	}
+	if fps <= 0 {
+		fps = wanAnimateDefaultFPS
+	}
+	env["WAN_FPS"] = strconv.Itoa(fps)
+
+	maxSec := wanAnimateDefaultMaxSec
+	if opts != nil {
+		if v, ok := opts["max_seconds"]; ok {
+			maxSec = intFromAny(v, wanAnimateDefaultMaxSec)
+		}
+	}
+	if maxSec <= 0 {
+		maxSec = wanAnimateDefaultMaxSec
+	}
+	env["WAN_MAX_SECONDS"] = strconv.Itoa(maxSec)
+
+	if stagingDir == "" {
+		return
+	}
+	env["VIDEO_KEYFRAME_DIR"] = stagingDir
+	env["WAN_KEYFRAME_DIR"] = stagingDir
+	env["VIDEO_CLEANUP_KEYFRAME_DIR"] = "1"
+	if refer := stagedFileWithPrefix(stagingDir, "000"); refer != "" {
+		env["WAN_REFER_IMAGE"] = refer
+		env["VIDEO_REFER_IMAGE"] = refer
+	}
+	if driving := stagedFileWithPrefix(stagingDir, "001"); driving != "" {
+		env["WAN_DRIVING_VIDEO"] = driving
+		env["VIDEO_DRIVING_VIDEO"] = driving
+	}
+}
+
+func stagedFileWithPrefix(dir, prefix string) string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return ""
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if strings.HasPrefix(name, prefix+".") || name == prefix {
+			return filepath.Join(dir, name)
+		}
+	}
+	return ""
 }
 
 // applyWanCJobEnv points the training run_script at video-cli --family wan.
@@ -1224,8 +1917,8 @@ func buildLtxVideoPayload(cfg model.ConfigV2, vcfg model.VideoGenerationConfig, 
 	}
 
 	return wanVideoJobPayload{
-		ScriptPath:  scriptPath,
-		PythonBin:   pythonBin,
+		ScriptPath: scriptPath,
+		PythonBin:  pythonBin,
 		// WHY Wan2GP repo cwd: shared.api creates loras/<family> relative to process root;
 		// /opt/zerollama is wrong and a root-owned wan2gp/loras tree fails at loading_model (~27%).
 		WorkingDir:  wan2gpRepo,
@@ -1652,7 +2345,7 @@ func buildH3Wan2gpPayload(cfg model.ConfigV2, vcfg model.VideoGenerationConfig, 
 
 func isH3Wan2GPPrunedProfile(profile string) bool {
 	p := strings.ToLower(strings.TrimSpace(profile))
-	return p == h3ProfileFL2VAPruned || strings.Contains(p, "pruned")
+	return p == h3ProfileFL2VAPruned || (strings.HasPrefix(p, "h3-fl2va") && strings.Contains(p, "pruned"))
 }
 
 func h3Wan2GPModelType(profile string) string {
@@ -1777,10 +2470,20 @@ func ltxCkptLooksPopulated(dir, profile string) bool {
 }
 
 func defaultWanTimeout(profile string) int {
-	switch profile {
-	case wanProfile22TI2V5B:
+	switch {
+	case isWanA14BMLXProfile(profile):
+		return wanA14BMLXTimeoutSec
+	case isWanA14BCudaProfile(profile):
+		return wanA14BTimeoutSec
+	case isWanDancerProfile(profile):
+		return wanDancerTimeoutSec
+	case isWanAnimate2Profile(profile):
+		return wanAnimate2TimeoutSec
+	case isWanAnimateProfile(profile):
+		return wanAnimateTimeoutSec
+	case profile == wanProfile22TI2V5B:
 		return 3600
-	case wanProfile21T2V13B:
+	case profile == wanProfile21T2V13B:
 		return 2700
 	default:
 		return 2700
@@ -1789,10 +2492,20 @@ func defaultWanTimeout(profile string) int {
 
 // wanInstallProfile maps video_generation.profile to install_wan_video.sh --profile.
 func wanInstallProfile(profile string) string {
-	switch profile {
-	case wanProfile22TI2V5B:
+	switch {
+	case isWanA14BMLXProfile(profile):
+		return "a14b-mlx"
+	case isWanA14BCudaProfile(profile):
+		return "a14b"
+	case isWanDancerProfile(profile):
+		return "dancer"
+	case isWanAnimate2Profile(profile):
+		return "animate2"
+	case isWanAnimateProfile(profile):
+		return "animate"
+	case profile == wanProfile22TI2V5B:
 		return "2.2"
-	case wanProfile21T2V13B:
+	case profile == wanProfile21T2V13B:
 		return "1.3b"
 	default:
 		return "all"
@@ -1800,22 +2513,25 @@ func wanInstallProfile(profile string) string {
 }
 
 // wanCkptLooksPopulated is true when the checkpoint dir has at least one weight file.
-// Empty dirs (clone-only / deleted weights) otherwise pass os.Stat and fail deep in generate.py.
+// Walks nested dirs: Animate-2 HF snapshots keep weights under wan_animate_2/ and videomodel/,
+// not the snapshot root (README + dirs only).
 func wanCkptLooksPopulated(dir string) bool {
-	ents, err := os.ReadDir(dir)
-	if err != nil {
-		return false
-	}
-	for _, e := range ents {
-		if e.IsDir() {
-			continue
+	found := false
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || found {
+			return err
 		}
-		n := strings.ToLower(e.Name())
+		if d.IsDir() {
+			return nil
+		}
+		n := strings.ToLower(d.Name())
 		if strings.HasSuffix(n, ".pth") || strings.HasSuffix(n, ".safetensors") || strings.HasSuffix(n, ".pt") {
-			return true
+			found = true
+			return fs.SkipAll
 		}
-	}
-	return false
+		return nil
+	})
+	return found
 }
 
 func videoArtifactRoot() string {

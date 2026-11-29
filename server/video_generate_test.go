@@ -26,6 +26,15 @@ func TestClampWanFrames16g(t *testing.T) {
 	if got := clampWanFrames(cfg, 80, 49); got != 49 {
 		t.Fatalf("expected cap 49 for 1.3b, got %d", got)
 	}
+	cfg.Profile = hunyuanProfile15T2V
+	if got := clampWanFrames(cfg, 200, 121); got != 200 {
+		t.Fatalf("hunyuan 16g must not inherit the Wan frame clamp, got %d", got)
+	}
+	cfg.Profile = wanProfile22T2VA14B
+	cfg.VRAMTier = "16g"
+	if got := clampWanFrames(cfg, 200, wanA14BDefaultFrames); got != wanA14BDefaultFrames {
+		t.Fatalf("A14B 16g clamp: got %d", got)
+	}
 	// Manifest may raise the 16g ceiling above the profile default.
 	cfg.Profile = wanProfile22TI2V5B
 	if got := clampWanFrames(cfg, 100, 90); got != 90 {
@@ -102,7 +111,7 @@ func TestBuildWanVideoPayloadTI2VMMGP(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	payload, err := buildWanVideoPayload(cfg, *cfg.VideoGeneration, "wan2.2-ti2v-5b", "a cat", nil, time.Now().UTC(), "")
+	payload, err := buildWanVideoPayload(cfg, *cfg.VideoGeneration, "wan2.2-ti2v-5b", "a cat", nil, time.Now().UTC(), "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +177,7 @@ func TestBuildWanVideoPayload(t *testing.T) {
 	}
 
 	submittedAt := time.Date(2026, 5, 27, 12, 0, 0, 0, time.UTC)
-	payload, err := buildWanVideoPayload(cfg, *cfg.VideoGeneration, "wan2.1-t2v", "a cat on stage", nil, submittedAt, "")
+	payload, err := buildWanVideoPayload(cfg, *cfg.VideoGeneration, "wan2.1-t2v", "a cat on stage", nil, submittedAt, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +259,7 @@ func TestBuildWanVideoPayloadC(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	payload, err := buildWanVideoPayload(cfg, *cfg.VideoGeneration, "wan2.1-t2v-c:lab", "a cat on stage", nil, time.Now().UTC(), "")
+	payload, err := buildWanVideoPayload(cfg, *cfg.VideoGeneration, "wan2.1-t2v-c:lab", "a cat on stage", nil, time.Now().UTC(), "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -459,7 +468,7 @@ func TestBuildVideoJobPayloadLTX(t *testing.T) {
 		},
 	}
 
-	payload, err := buildVideoJobPayload(model.BackendLTX, cfg, *cfg.VideoGeneration, "ltxv-13b-distilled:16g", "long prompt", nil, time.Now().UTC(), "")
+	payload, err := buildVideoJobPayload(model.BackendLTX, cfg, *cfg.VideoGeneration, "ltxv-13b-distilled:16g", "long prompt", nil, time.Now().UTC(), "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -522,7 +531,7 @@ func TestBuildVideoJobPayloadLTX2B(t *testing.T) {
 		},
 	}
 
-	payload, err := buildVideoJobPayload(model.BackendLTX, cfg, *cfg.VideoGeneration, "ltxv-2b-distilled:lab", "a pink-haired anime girl", nil, time.Now().UTC(), "")
+	payload, err := buildVideoJobPayload(model.BackendLTX, cfg, *cfg.VideoGeneration, "ltxv-2b-distilled:lab", "a pink-haired anime girl", nil, time.Now().UTC(), "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -608,7 +617,7 @@ func TestBuildVideoJobPayloadLTXMLX(t *testing.T) {
 			TimeoutSec: 120,
 		},
 	}
-	payload, err := buildVideoJobPayload(model.BackendLTX, cfg, *cfg.VideoGeneration, "ltxv-2b-mlx:lab", "a fox", nil, time.Now().UTC(), "")
+	payload, err := buildVideoJobPayload(model.BackendLTX, cfg, *cfg.VideoGeneration, "ltxv-2b-mlx:lab", "a fox", nil, time.Now().UTC(), "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -644,7 +653,7 @@ func TestBuildVideoJobPayloadLTXMLX(t *testing.T) {
 	if err := os.WriteFile(still, []byte("png"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	payload13, err := buildVideoJobPayload(model.BackendLTX, cfg, *cfg.VideoGeneration, "ltxv-13b-mlx:lab", "a fox", nil, time.Now().UTC(), kf)
+	payload13, err := buildVideoJobPayload(model.BackendLTX, cfg, *cfg.VideoGeneration, "ltxv-13b-mlx:lab", "a fox", nil, time.Now().UTC(), kf, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -721,7 +730,7 @@ func TestBuildVideoJobPayloadLTX25(t *testing.T) {
 		}
 	}
 
-	payload, err := buildVideoJobPayload(model.BackendLTX, cfg, *cfg.VideoGeneration, "ltx2.5-22b-distilled:48g", "control prompt", nil, time.Now().UTC(), kf)
+	payload, err := buildVideoJobPayload(model.BackendLTX, cfg, *cfg.VideoGeneration, "ltx2.5-22b-distilled:48g", "control prompt", nil, time.Now().UTC(), kf, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -754,7 +763,7 @@ func TestBuildVideoJobPayloadLTXMissingPaths(t *testing.T) {
 			Steps:   6,
 		},
 	}
-	_, err := buildVideoJobPayload(model.BackendLTX, cfg, *cfg.VideoGeneration, "ltxv", "p", nil, time.Now().UTC(), "")
+	_, err := buildVideoJobPayload(model.BackendLTX, cfg, *cfg.VideoGeneration, "ltxv", "p", nil, time.Now().UTC(), "", nil)
 	if err == nil || !strings.Contains(err.Error(), "wan2gp_repo") {
 		t.Fatalf("want wan2gp_repo error, got %v", err)
 	}
@@ -787,7 +796,7 @@ func TestBuildVideoJobPayloadH3Tiny(t *testing.T) {
 			TimeoutSec: 60,
 		},
 	}
-	payload, err := buildVideoJobPayload(model.BackendH3, cfg, *cfg.VideoGeneration, "minimax-h3-tiny:lab", "a fox", nil, time.Now().UTC(), "")
+	payload, err := buildVideoJobPayload(model.BackendH3, cfg, *cfg.VideoGeneration, "minimax-h3-tiny:lab", "a fox", nil, time.Now().UTC(), "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -829,7 +838,7 @@ func TestBuildVideoJobPayloadH3RelativeCLI(t *testing.T) {
 		},
 		VideoGeneration: &model.VideoGenerationConfig{Profile: h3ProfileTinyT2VA, Steps: 2},
 	}
-	payload, err := buildVideoJobPayload(model.BackendH3, cfg, *cfg.VideoGeneration, "minimax-h3-tiny:lab", "a fox", nil, time.Now().UTC(), "")
+	payload, err := buildVideoJobPayload(model.BackendH3, cfg, *cfg.VideoGeneration, "minimax-h3-tiny:lab", "a fox", nil, time.Now().UTC(), "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -902,7 +911,7 @@ func TestBuildVideoJobPayloadH3768(t *testing.T) {
 			TimeoutSec: 0,
 		},
 	}
-	payload, err := buildVideoJobPayload(model.BackendH3, cfg, *cfg.VideoGeneration, "minimax-h3-768:lab", "a fox", nil, time.Now().UTC(), "")
+	payload, err := buildVideoJobPayload(model.BackendH3, cfg, *cfg.VideoGeneration, "minimax-h3-768:lab", "a fox", nil, time.Now().UTC(), "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -930,7 +939,7 @@ func TestBuildVideoJobPayloadH3MissingCLI(t *testing.T) {
 		BackendPaths:     map[string]string{},
 		VideoGeneration:  &model.VideoGenerationConfig{Profile: h3ProfileTinyT2VA},
 	}
-	_, err := buildVideoJobPayload(model.BackendH3, cfg, *cfg.VideoGeneration, "h3", "p", nil, time.Now().UTC(), "")
+	_, err := buildVideoJobPayload(model.BackendH3, cfg, *cfg.VideoGeneration, "h3", "p", nil, time.Now().UTC(), "", nil)
 	if err == nil || !strings.Contains(err.Error(), "video_cli") {
 		t.Fatalf("want video_cli error, got %v", err)
 	}
@@ -1002,7 +1011,7 @@ func TestBuildVideoJobPayloadH3Wan2GP(t *testing.T) {
 			TimeoutSec: 120,
 		},
 	}
-	payload, err := buildVideoJobPayload(model.BackendH3, cfg, *cfg.VideoGeneration, "minimax-h3-fl2va:lab", "a fox", nil, time.Now().UTC(), "")
+	payload, err := buildVideoJobPayload(model.BackendH3, cfg, *cfg.VideoGeneration, "minimax-h3-fl2va:lab", "a fox", nil, time.Now().UTC(), "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1066,11 +1075,912 @@ func TestBuildVideoJobPayloadH3Wan2GPPruned(t *testing.T) {
 			Profile: h3ProfileFL2VAPruned,
 		},
 	}
-	payload, err := buildVideoJobPayload(model.BackendH3, cfg, *cfg.VideoGeneration, "minimax-h3-fl2va-pruned:lab", "a fox", nil, time.Now().UTC(), "")
+	payload, err := buildVideoJobPayload(model.BackendH3, cfg, *cfg.VideoGeneration, "minimax-h3-fl2va-pruned:lab", "a fox", nil, time.Now().UTC(), "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if payload.Env["H3_MODEL_TYPE"] != "minimax_h3_fl2va_pruned" {
 		t.Fatalf("model_type: %s", payload.Env["H3_MODEL_TYPE"])
+	}
+}
+
+func TestWanInstallProfileAnimate(t *testing.T) {
+	if got := wanInstallProfile(wanProfile22Animate14B); got != "animate" {
+		t.Fatalf("wanInstallProfile: got %q want animate", got)
+	}
+	if got := defaultWanTimeout(wanProfile22Animate14B); got != wanAnimateTimeoutSec {
+		t.Fatalf("defaultWanTimeout: got %d want %d", got, wanAnimateTimeoutSec)
+	}
+}
+
+func TestIsWanAnimateProfileDoesNotMatchAnimate2(t *testing.T) {
+	if isWanAnimateProfile(wanProfile22Animate2_14B) {
+		t.Fatal("wan2.2-animate-2-14b must not classify as Animate-14B")
+	}
+	if !isWanAnimate2Profile(wanProfile22Animate2_14B) {
+		t.Fatal("expected isWanAnimate2Profile")
+	}
+	if isWanAnimate2Profile(wanProfile22Animate14B) {
+		t.Fatal("Animate-14B must not classify as Animate-2")
+	}
+	if !isWanAnimateFamilyProfile(wanProfile22Animate14B) || !isWanAnimateFamilyProfile(wanProfile22Animate2_14B) {
+		t.Fatal("both animate tags belong to the family")
+	}
+	if got := wanInstallProfile(wanProfile22Animate2_14B); got != "animate2" {
+		t.Fatalf("wanInstallProfile: got %q want animate2", got)
+	}
+	if got := defaultWanTimeout(wanProfile22Animate2_14B); got != wanAnimate2TimeoutSec {
+		t.Fatalf("defaultWanTimeout: got %d want %d", got, wanAnimate2TimeoutSec)
+	}
+}
+
+func TestValidateWanAnimatePlan(t *testing.T) {
+	cfg := model.VideoGenerationConfig{Profile: wanProfile22Animate14B, Frames: 77}
+	opts := map[string]any{
+		"reference_image": "character",
+		"driving_video":   "motion",
+		"animate_mode":    "animation",
+		"refert_num":      1,
+		"max_seconds":     5,
+	}
+	badFrames := cfg
+	badFrames.Frames = 80
+	if err := validateWanAnimatePlan(badFrames, opts); err == nil {
+		t.Fatal("expected 4n+1 frames reject")
+	}
+	badRefert := map[string]any{}
+	for k, v := range opts {
+		badRefert[k] = v
+	}
+	badRefert["refert_num"] = 77
+	if err := validateWanAnimatePlan(cfg, badRefert); err == nil {
+		t.Fatal("expected refert_num reject")
+	}
+	badMax := map[string]any{}
+	for k, v := range opts {
+		badMax[k] = v
+	}
+	badMax["max_seconds"] = 20
+	if err := validateWanAnimatePlan(cfg, badMax); err == nil {
+		t.Fatal("expected max_seconds reject")
+	}
+	withKF := map[string]any{}
+	for k, v := range opts {
+		withKF[k] = v
+	}
+	withKF["keyframes"] = []any{"a"}
+	if err := validateWanAnimatePlan(cfg, withKF); err == nil {
+		t.Fatal("expected keyframes reject")
+	}
+	badMode := map[string]any{}
+	for k, v := range opts {
+		badMode[k] = v
+	}
+	badMode["animate_mode"] = "morph"
+	if err := validateWanAnimatePlan(cfg, badMode); err == nil {
+		t.Fatal("expected animate_mode reject")
+	}
+	err := validateWanAnimatePlan(cfg, opts)
+	if runtime.GOOS == "darwin" {
+		if err == nil {
+			t.Fatal("expected Darwin reject")
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBuildWanAnimatePayload(t *testing.T) {
+	root := findRepoRoot(t)
+	t.Setenv("ZEROLLAMA_REPO", root)
+	t.Setenv("ZEROLLAMA_VIDEO_CLI", "")
+	t.Setenv("ZEROLLAMA_WAN_CLI", "")
+	t.Setenv("ZEROLLAMA_WAN_MMGP", "")
+	t.Setenv("ZEROLLAMA_WAN_UNLOAD_T5", "")
+	t.Setenv("ZEROLLAMA_WAN_VAE_CPU", "")
+
+	staging := t.TempDir()
+	if err := os.WriteFile(filepath.Join(staging, "000.png"), []byte("img"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, "001.mp4"), []byte("vid"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := model.ConfigV2{
+		ModalityBackends: map[string]string{model.ModalityVideoGeneration: model.BackendWan},
+		BackendPaths: map[string]string{
+			"wan_repo":     filepath.Join(t.TempDir(), "Wan2.2"),
+			"wan_ckpt_dir": filepath.Join(t.TempDir(), "ckpt"),
+		},
+		VideoGeneration: &model.VideoGenerationConfig{
+			Profile:      wanProfile22Animate14B,
+			VRAMTier:     "24g",
+			Size:         "1280x720",
+			Frames:       77,
+			Steps:        20,
+			TimeoutSec:   7200,
+			T5CPU:        true,
+			OffloadModel: true,
+		},
+	}
+	if err := os.MkdirAll(cfg.BackendPaths["wan_repo"], 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfg.BackendPaths["wan_ckpt_dir"], 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg.BackendPaths["wan_ckpt_dir"], "dummy.safetensors"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantVenv := filepath.Join(filepath.Dir(cfg.BackendPaths["wan_repo"]), "venv")
+	if err := os.MkdirAll(filepath.Join(wantVenv, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wantVenv, "bin", "python3"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	opts := map[string]any{
+		"animate_mode": "replacement",
+		"refert_num":   5,
+		"fps":          24,
+		"max_seconds":  4,
+	}
+	payload, err := buildWanVideoPayload(cfg, *cfg.VideoGeneration, "wan2.2-animate-14b", "note", nil, time.Now().UTC(), staging, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload.Env["WAN_VAE_CPU"] != "0" {
+		t.Fatalf("WAN_VAE_CPU: %q", payload.Env["WAN_VAE_CPU"])
+	}
+	if payload.Env["WAN_UNLOAD_T5"] != "1" {
+		t.Fatalf("WAN_UNLOAD_T5: %q", payload.Env["WAN_UNLOAD_T5"])
+	}
+	if payload.Env["WAN_MMGP"] != "0" {
+		t.Fatalf("WAN_MMGP: %q", payload.Env["WAN_MMGP"])
+	}
+	if payload.Env["WAN_ANIMATE_MODE"] != "replacement" {
+		t.Fatalf("WAN_ANIMATE_MODE: %q", payload.Env["WAN_ANIMATE_MODE"])
+	}
+	if payload.Env["WAN_REFERT_NUM"] != "5" {
+		t.Fatalf("WAN_REFERT_NUM: %q", payload.Env["WAN_REFERT_NUM"])
+	}
+	if payload.Env["WAN_FPS"] != "24" {
+		t.Fatalf("WAN_FPS: %q", payload.Env["WAN_FPS"])
+	}
+	if payload.Env["WAN_MAX_SECONDS"] != "4" {
+		t.Fatalf("WAN_MAX_SECONDS: %q", payload.Env["WAN_MAX_SECONDS"])
+	}
+	if !strings.HasSuffix(payload.Env["WAN_REFER_IMAGE"], "000.png") {
+		t.Fatalf("WAN_REFER_IMAGE: %q", payload.Env["WAN_REFER_IMAGE"])
+	}
+	if !strings.HasSuffix(payload.Env["WAN_DRIVING_VIDEO"], "001.mp4") {
+		t.Fatalf("WAN_DRIVING_VIDEO: %q", payload.Env["WAN_DRIVING_VIDEO"])
+	}
+	if payload.Env["WAN_CONVERT_MODEL_DTYPE"] != "true" {
+		t.Fatalf("WAN_CONVERT_MODEL_DTYPE: %q", payload.Env["WAN_CONVERT_MODEL_DTYPE"])
+	}
+}
+
+func TestValidateWanAnimate2Plan(t *testing.T) {
+	prev := wanAnimate2GPUInventory
+	t.Cleanup(func() { wanAnimate2GPUInventory = prev })
+
+	cfg := model.VideoGenerationConfig{Profile: wanProfile22Animate2_14B, Size: "720x1280", Frames: 81}
+	opts := map[string]any{
+		"reference_image": "character",
+		"driving_video":   "motion",
+		"max_seconds":     5,
+	}
+
+	wanAnimate2GPUInventory = func() (int, uint64) { return 8, 80 << 30 }
+	err := validateWanAnimate2Plan(cfg, opts)
+	if runtime.GOOS == "darwin" {
+		if err == nil {
+			t.Fatal("expected Darwin reject")
+		}
+	} else if err != nil {
+		t.Fatal(err)
+	}
+
+	withMode := map[string]any{}
+	for k, v := range opts {
+		withMode[k] = v
+	}
+	withMode["animate_mode"] = "animation"
+	wanAnimate2GPUInventory = func() (int, uint64) { return 8, 80 << 30 }
+	if err := validateWanAnimate2Plan(cfg, withMode); err == nil {
+		t.Fatal("expected animate_mode reject")
+	}
+}
+
+func TestWanAnimate2SizeOK(t *testing.T) {
+	// Pure helper — covers recipes without Darwin short-circuit.
+	if err := wanAnimate2SizeOK(1, 832, 480); err == nil {
+		t.Fatal("expected 1-GPU reject")
+	}
+	if err := wanAnimate2SizeOK(2, 720, 1280); err == nil {
+		t.Fatal("expected 720p reject on 2 GPUs")
+	}
+	if err := wanAnimate2SizeOK(2, 832, 480); err != nil {
+		t.Fatalf("832x480 on 2 GPUs should pass: %v", err)
+	}
+	if err := wanAnimate2SizeOK(8, 720, 1280); err != nil {
+		t.Fatalf("720p on 8 GPUs should pass: %v", err)
+	}
+}
+
+func TestAdmitWanAnimate2GPURejectsSmallVRAM(t *testing.T) {
+	prev := wanAnimate2GPUInventory
+	t.Cleanup(func() { wanAnimate2GPUInventory = prev })
+	wanAnimate2GPUInventory = func() (int, uint64) { return 1, 24 << 30 }
+	err := admitWanAnimate2GPU(model.VideoGenerationConfig{Profile: wanProfile22Animate2_14B})
+	if err == nil {
+		t.Fatal("expected 24 GiB reject")
+	}
+	// 79 GiB should pass (1 GiB slack for discovery under-report of A800).
+	wanAnimate2GPUInventory = func() (int, uint64) { return 8, 79 << 30 }
+	if err := admitWanAnimate2GPU(model.VideoGenerationConfig{Profile: wanProfile22Animate2_14B}); err != nil {
+		t.Fatal(err)
+	}
+	wanAnimate2GPUInventory = func() (int, uint64) { return 8, 80 << 30 }
+	if err := admitWanAnimate2GPU(model.VideoGenerationConfig{Profile: wanProfile22Animate2_14B}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAdmitWanAnimate2HostRAM(t *testing.T) {
+	prevMem := wanReadHostMem
+	t.Cleanup(func() { wanReadHostMem = prevMem })
+	cfg := model.VideoGenerationConfig{Profile: wanProfile22Animate2_14B}
+
+	wanReadHostMem = func() (wanHostMem, error) {
+		return wanHostMem{TotalMemory: 128 << 30, FreeMemory: 50 << 30}, nil
+	}
+	if err := admitWanAnimate2HostRAM(cfg); err != nil {
+		t.Fatalf("128 total / 50 free should pass: %v", err)
+	}
+
+	wanReadHostMem = func() (wanHostMem, error) {
+		return wanHostMem{TotalMemory: 128 << 30, FreeMemory: 30 << 30}, nil
+	}
+	if err := admitWanAnimate2HostRAM(cfg); err == nil {
+		t.Fatal("expected free <40 GiB reject")
+	}
+
+	wanReadHostMem = func() (wanHostMem, error) {
+		return wanHostMem{TotalMemory: 48 << 30, FreeMemory: 40 << 30}, nil
+	}
+	if err := admitWanAnimate2HostRAM(cfg); err == nil {
+		t.Fatal("expected total <64 GiB reject")
+	}
+}
+
+func TestWanCkptLooksPopulatedNested(t *testing.T) {
+	root := t.TempDir()
+	if wanCkptLooksPopulated(root) {
+		t.Fatal("empty dir should be false")
+	}
+	nested := filepath.Join(root, "wan_animate_2")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nested, "wan_animate_2_bf16.safetensors"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !wanCkptLooksPopulated(root) {
+		t.Fatal("nested safetensors should count as populated")
+	}
+}
+
+func TestIsWanDancerProfileDoesNotMatchAnimate(t *testing.T) {
+	if isWanAnimateProfile(wanProfileDancer14B) || isWanAnimate2Profile(wanProfileDancer14B) {
+		t.Fatal("wan-dancer-14b must not classify as Animate")
+	}
+	if isWanAnimateFamilyProfile(wanProfileDancer14B) {
+		t.Fatal("dancer is not in the animate media family")
+	}
+	if !isWanDancerProfile(wanProfileDancer14B) {
+		t.Fatal("expected isWanDancerProfile")
+	}
+	if got := wanInstallProfile(wanProfileDancer14B); got != "dancer" {
+		t.Fatalf("wanInstallProfile: got %q want dancer", got)
+	}
+	if got := defaultWanTimeout(wanProfileDancer14B); got != wanDancerTimeoutSec {
+		t.Fatalf("defaultWanTimeout: got %d want %d", got, wanDancerTimeoutSec)
+	}
+}
+
+func TestValidateWanDancerPlan(t *testing.T) {
+	prev := wanDancerGPUInventory
+	t.Cleanup(func() { wanDancerGPUInventory = prev })
+
+	cfg := model.VideoGenerationConfig{Profile: wanProfileDancer14B, Size: "720x1280", Frames: 149, Steps: 48}
+	opts := map[string]any{
+		"reference_image": "character",
+		"music":           "track",
+		"max_seconds":     60,
+	}
+
+	wanDancerGPUInventory = func() (int, uint64) { return 8, 80 << 30 }
+	err := validateWanDancerPlan(cfg, opts)
+	if runtime.GOOS == "darwin" {
+		if err == nil {
+			t.Fatal("expected Darwin reject")
+		}
+	} else if err != nil {
+		t.Fatal(err)
+	}
+
+	wanDancerGPUInventory = func() (int, uint64) { return 4, 80 << 30 }
+	if runtime.GOOS != "darwin" {
+		if err := validateWanDancerPlan(cfg, opts); err == nil {
+			t.Fatal("expected not-8 GPU reject (400)")
+		}
+	}
+
+	withMode := map[string]any{}
+	for k, v := range opts {
+		withMode[k] = v
+	}
+	withMode["animate_mode"] = "animation"
+	wanDancerGPUInventory = func() (int, uint64) { return 8, 80 << 30 }
+	if err := validateWanDancerPlan(cfg, withMode); err == nil {
+		t.Fatal("expected animate_mode reject")
+	}
+
+	badMax := map[string]any{}
+	for k, v := range opts {
+		badMax[k] = v
+	}
+	badMax["max_seconds"] = 120
+	if err := validateWanDancerPlan(cfg, badMax); err == nil {
+		t.Fatal("expected max_seconds reject")
+	}
+}
+
+func TestAdmitWanDancerGPURejectsSmallVRAM(t *testing.T) {
+	prev := wanDancerGPUInventory
+	t.Cleanup(func() { wanDancerGPUInventory = prev })
+	wanDancerGPUInventory = func() (int, uint64) { return 8, 24 << 30 }
+	err := admitWanDancerGPU(model.VideoGenerationConfig{Profile: wanProfileDancer14B})
+	if err == nil {
+		t.Fatal("expected 24 GiB reject (503)")
+	}
+	wanDancerGPUInventory = func() (int, uint64) { return 8, 79 << 30 }
+	if err := admitWanDancerGPU(model.VideoGenerationConfig{Profile: wanProfileDancer14B}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAdmitWanDancerHostRAM(t *testing.T) {
+	prevMem := wanReadHostMem
+	t.Cleanup(func() { wanReadHostMem = prevMem })
+	cfg := model.VideoGenerationConfig{Profile: wanProfileDancer14B}
+
+	wanReadHostMem = func() (wanHostMem, error) {
+		return wanHostMem{TotalMemory: 512 << 30, FreeMemory: 448 << 30}, nil
+	}
+	if err := admitWanDancerHostRAM(cfg); err != nil {
+		t.Fatalf("512/448 should pass: %v", err)
+	}
+
+	// A "512 GiB" box often reports a few GiB under 512×2³⁰ — 2 GiB slack must pass.
+	wanReadHostMem = func() (wanHostMem, error) {
+		return wanHostMem{TotalMemory: (512 << 30) - (1 << 30), FreeMemory: 448 << 30}, nil
+	}
+	if err := admitWanDancerHostRAM(cfg); err != nil {
+		t.Fatalf("511 GiB total should pass with slack: %v", err)
+	}
+
+	wanReadHostMem = func() (wanHostMem, error) {
+		return wanHostMem{TotalMemory: 512 << 30, FreeMemory: 400 << 30}, nil
+	}
+	if err := admitWanDancerHostRAM(cfg); err == nil {
+		t.Fatal("expected free <448 GiB reject")
+	}
+
+	wanReadHostMem = func() (wanHostMem, error) {
+		return wanHostMem{TotalMemory: 128 << 30, FreeMemory: 448 << 30}, nil
+	}
+	if err := admitWanDancerHostRAM(cfg); err == nil {
+		t.Fatal("expected total <512 GiB reject")
+	}
+}
+
+func TestBuildWanDancerPayload(t *testing.T) {
+	root := findRepoRoot(t)
+	t.Setenv("ZEROLLAMA_REPO", root)
+	t.Setenv("ZEROLLAMA_VIDEO_CLI", "")
+	t.Setenv("ZEROLLAMA_WAN_CLI", "")
+	t.Setenv("ZEROLLAMA_WAN_MMGP", "")
+	t.Setenv("ZEROLLAMA_WAN_UNLOAD_T5", "")
+	t.Setenv("ZEROLLAMA_WAN_VAE_CPU", "")
+	t.Setenv("ZEROLLAMA_WAN_FORCE_SDPA", "")
+
+	staging := t.TempDir()
+	if err := os.WriteFile(filepath.Join(staging, "000.png"), []byte("img"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, "001.wav"), []byte("aud"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	base := t.TempDir()
+	cfg := model.ConfigV2{
+		ModalityBackends: map[string]string{model.ModalityVideoGeneration: model.BackendWan},
+		BackendPaths: map[string]string{
+			"wan_dancer_repo": filepath.Join(base, "Wan-Dancer"),
+			"wan_dancer_ckpt": filepath.Join(base, "Wan-Dancer-14B"),
+			"wan_dancer_venv": filepath.Join(base, "venv-dancer"),
+		},
+		VideoGeneration: &model.VideoGenerationConfig{
+			Profile:    wanProfileDancer14B,
+			VRAMTier:   "32g",
+			Size:       "720x1280",
+			Frames:     149,
+			Steps:      48,
+			TimeoutSec: 14400,
+		},
+	}
+	if err := os.MkdirAll(cfg.BackendPaths["wan_dancer_repo"], 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfg.BackendPaths["wan_dancer_ckpt"], 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Snapshot-root safetensors still count as populated.
+	if err := os.WriteFile(filepath.Join(cfg.BackendPaths["wan_dancer_ckpt"], "global_model.safetensors"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	venv := cfg.BackendPaths["wan_dancer_venv"]
+	if err := os.MkdirAll(filepath.Join(venv, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(venv, "bin", "python3"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	opts := map[string]any{
+		"max_seconds": 60,
+		"dance_style": "kpop",
+	}
+	payload, err := buildWanVideoPayload(cfg, *cfg.VideoGeneration, "wan-dancer-14b", "a dancer in red", nil, time.Now().UTC(), staging, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload.Env["WAN_PROMPT"] != "a dancer in red" {
+		t.Fatalf("WAN_PROMPT: %q", payload.Env["WAN_PROMPT"])
+	}
+	if payload.Env["WAN_VENV"] != venv {
+		t.Fatalf("WAN_VENV: %q want %q", payload.Env["WAN_VENV"], venv)
+	}
+	if payload.Env["WAN_DANCER_GLOBAL_STEPS"] != "48" || payload.Env["WAN_DANCER_LOCAL_STEPS"] != "24" {
+		t.Fatalf("steps: global=%q local=%q", payload.Env["WAN_DANCER_GLOBAL_STEPS"], payload.Env["WAN_DANCER_LOCAL_STEPS"])
+	}
+	if payload.Env["WAN_CFG_SCALE"] != "5" {
+		t.Fatalf("WAN_CFG_SCALE: %q", payload.Env["WAN_CFG_SCALE"])
+	}
+	if payload.Env["WAN_MAX_SECONDS"] != "60" {
+		t.Fatalf("WAN_MAX_SECONDS: %q", payload.Env["WAN_MAX_SECONDS"])
+	}
+	if payload.Env["WAN_DANCE_STYLE"] != "kpop" {
+		t.Fatalf("WAN_DANCE_STYLE: %q", payload.Env["WAN_DANCE_STYLE"])
+	}
+	if payload.Env["WAN_SEED"] != "0" {
+		t.Fatalf("WAN_SEED default: %q", payload.Env["WAN_SEED"])
+	}
+	if payload.Env["WAN_FORCE_SDPA"] != "0" {
+		t.Fatalf("WAN_FORCE_SDPA: %q", payload.Env["WAN_FORCE_SDPA"])
+	}
+	if _, ok := payload.Env["WAN_ANIMATE_MODE"]; ok {
+		t.Fatal("WAN_ANIMATE_MODE must not be set for dancer")
+	}
+	if !strings.HasSuffix(payload.Env["WAN_REFER_IMAGE"], "000.png") {
+		t.Fatalf("WAN_REFER_IMAGE: %q", payload.Env["WAN_REFER_IMAGE"])
+	}
+	if !strings.HasSuffix(payload.Env["WAN_MUSIC"], "001.wav") {
+		t.Fatalf("WAN_MUSIC: %q", payload.Env["WAN_MUSIC"])
+	}
+	if payload.Env["WAN_WIDTH"] != "720" || payload.Env["WAN_HEIGHT"] != "1280" {
+		t.Fatalf("canvas env: %sx%s", payload.Env["WAN_WIDTH"], payload.Env["WAN_HEIGHT"])
+	}
+}
+
+func TestBuildWanAnimate2Payload(t *testing.T) {
+	root := findRepoRoot(t)
+	t.Setenv("ZEROLLAMA_REPO", root)
+	t.Setenv("ZEROLLAMA_VIDEO_CLI", "")
+	t.Setenv("ZEROLLAMA_WAN_CLI", "")
+	t.Setenv("ZEROLLAMA_WAN_MMGP", "")
+	t.Setenv("ZEROLLAMA_WAN_UNLOAD_T5", "")
+	t.Setenv("ZEROLLAMA_WAN_VAE_CPU", "")
+
+	staging := t.TempDir()
+	if err := os.WriteFile(filepath.Join(staging, "000.png"), []byte("img"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, "001.mp4"), []byte("vid"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	base := t.TempDir()
+	cfg := model.ConfigV2{
+		ModalityBackends: map[string]string{model.ModalityVideoGeneration: model.BackendWan},
+		BackendPaths: map[string]string{
+			"wan_animate2_repo": filepath.Join(base, "Wan-Animate-2"),
+			"wan_animate2_ckpt": filepath.Join(base, "Wan2.2-Animate-2-14B"),
+			"wan_animate2_venv": filepath.Join(base, "venv-animate2"),
+		},
+		VideoGeneration: &model.VideoGenerationConfig{
+			Profile:    wanProfile22Animate2_14B,
+			VRAMTier:   "32g",
+			Size:       "720x1280",
+			Frames:     81,
+			Steps:      40,
+			TimeoutSec: 7200,
+		},
+	}
+	if err := os.MkdirAll(cfg.BackendPaths["wan_animate2_repo"], 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(cfg.BackendPaths["wan_animate2_ckpt"], "wan_animate_2"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Mirror HF layout: weights live under wan_animate_2/, not the snapshot root.
+	if err := os.WriteFile(filepath.Join(cfg.BackendPaths["wan_animate2_ckpt"], "wan_animate_2", "wan_animate_2_bf16.safetensors"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	venv := cfg.BackendPaths["wan_animate2_venv"]
+	if err := os.MkdirAll(filepath.Join(venv, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(venv, "bin", "python3"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	opts := map[string]any{
+		"fps":         24,
+		"max_seconds": 5,
+	}
+	payload, err := buildWanVideoPayload(cfg, *cfg.VideoGeneration, "wan2.2-animate-2-14b", "a woman in a red jacket standing outdoors", nil, time.Now().UTC(), staging, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload.Env["WAN_PROMPT"] != "a woman in a red jacket standing outdoors" {
+		t.Fatalf("WAN_PROMPT: %q", payload.Env["WAN_PROMPT"])
+	}
+	if payload.Env["WAN_VENV"] != venv {
+		t.Fatalf("WAN_VENV: %q want %q", payload.Env["WAN_VENV"], venv)
+	}
+	if payload.Env["WAN_WIDTH"] != "720" || payload.Env["WAN_HEIGHT"] != "1280" {
+		t.Fatalf("size env: %sx%s", payload.Env["WAN_WIDTH"], payload.Env["WAN_HEIGHT"])
+	}
+	if payload.Env["WAN_CLIP_LEN"] != "81" {
+		t.Fatalf("WAN_CLIP_LEN: %q", payload.Env["WAN_CLIP_LEN"])
+	}
+	if payload.Env["WAN_FPS"] != "24" {
+		t.Fatalf("WAN_FPS: %q", payload.Env["WAN_FPS"])
+	}
+	if payload.Env["WAN_SAMPLE_GUIDE_SCALE"] != "3" && payload.Env["WAN_SAMPLE_GUIDE_SCALE"] != "3.0" {
+		t.Fatalf("WAN_SAMPLE_GUIDE_SCALE: %q", payload.Env["WAN_SAMPLE_GUIDE_SCALE"])
+	}
+	if payload.Env["WAN_VAE_CPU"] != "0" || payload.Env["WAN_MMGP"] != "0" {
+		t.Fatalf("VAE/MMGP: %q/%q", payload.Env["WAN_VAE_CPU"], payload.Env["WAN_MMGP"])
+	}
+	if _, ok := payload.Env["WAN_ANIMATE_MODE"]; ok {
+		t.Fatal("WAN_ANIMATE_MODE must not be set for Animate-2")
+	}
+	if payload.Env["WAN_CONVERT_MODEL_DTYPE"] != "" {
+		t.Fatalf("WAN_CONVERT_MODEL_DTYPE should be unset for Animate-2, got %q", payload.Env["WAN_CONVERT_MODEL_DTYPE"])
+	}
+	if !strings.HasSuffix(payload.Env["WAN_REFER_IMAGE"], "000.png") {
+		t.Fatalf("WAN_REFER_IMAGE: %q", payload.Env["WAN_REFER_IMAGE"])
+	}
+	if !strings.HasSuffix(payload.Env["WAN_DRIVING_VIDEO"], "001.mp4") {
+		t.Fatalf("WAN_DRIVING_VIDEO: %q", payload.Env["WAN_DRIVING_VIDEO"])
+	}
+}
+
+func TestIsWanA14BProfiles(t *testing.T) {
+	if !isWanA14BT2VCudaProfile(wanProfile22T2VA14B) || !isWanA14BI2VProfile(wanProfile22I2VA14B) {
+		t.Fatal("expected CUDA A14B profiles")
+	}
+	if !isWanA14BMLXProfile(wanProfile22T2VA14BMLX) {
+		t.Fatal("expected MLX A14B profile")
+	}
+	if isWanA14BCudaProfile(wanProfile22T2VA14BMLX) || isWanA14BMLXProfile(wanProfile22T2VA14B) {
+		t.Fatal("CUDA and MLX A14B tags must not cross-match")
+	}
+	if isWanAnimateProfile(wanProfile22T2VA14B) || isWanDancerProfile(wanProfile22T2VA14B) {
+		t.Fatal("A14B must not classify as Animate/Dancer")
+	}
+	if got := wanInstallProfile(wanProfile22T2VA14B); got != "a14b" {
+		t.Fatalf("wanInstallProfile cuda: got %q", got)
+	}
+	if got := wanInstallProfile(wanProfile22T2VA14BMLX); got != "a14b-mlx" {
+		t.Fatalf("wanInstallProfile mlx: got %q", got)
+	}
+	if got := defaultWanTimeout(wanProfile22T2VA14BMLX); got != wanA14BMLXTimeoutSec {
+		t.Fatalf("mlx timeout: %d", got)
+	}
+}
+
+func TestValidateWanA14BCudaPlanPlatform(t *testing.T) {
+	cfg := model.VideoGenerationConfig{Profile: wanProfile22T2VA14B, Frames: 81}
+	err := validateWanA14BCudaPlan(cfg, nil, nil)
+	if runtime.GOOS == "darwin" {
+		if err == nil {
+			t.Fatal("expected Darwin 400 for CUDA A14B")
+		}
+	} else if err != nil {
+		t.Fatal(err)
+	}
+
+	prevPlat := wanA14BCudaPlatformErr
+	wanA14BCudaPlatformErr = func() error { return nil }
+	t.Cleanup(func() { wanA14BCudaPlatformErr = prevPlat })
+
+	i2v := model.VideoGenerationConfig{Profile: wanProfile22I2VA14B, Frames: 81}
+	if err := validateWanA14BCudaPlan(i2v, nil, nil); err == nil {
+		t.Fatal("expected I2V to require image/keyframe")
+	}
+	opts := map[string]any{"reference_image": "sess/still"}
+	if err := validateWanA14BCudaPlan(i2v, opts, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	big := model.VideoGenerationConfig{Profile: wanProfile22T2VA14B, Frames: 81, Size: "1280x720"}
+	if err := validateWanA14BCudaPlan(big, nil, nil); err == nil {
+		t.Fatal("expected 720p reject")
+	}
+	okPortrait := model.VideoGenerationConfig{Profile: wanProfile22T2VA14B, Frames: 81, Size: "480x832"}
+	if err := validateWanA14BCudaPlan(okPortrait, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateWanA14BMLXPlanPlatform(t *testing.T) {
+	cfg := model.VideoGenerationConfig{Profile: wanProfile22T2VA14BMLX, Frames: 81}
+	err := validateWanA14BMLXPlan(cfg, nil)
+	if runtime.GOOS != "darwin" {
+		if err == nil {
+			t.Fatal("expected Linux 400 for MLX A14B")
+		}
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateWanA14BMLXPlan(cfg, []string{"k1"}); err == nil {
+		t.Fatal("expected keyframe reject on MLX T2V")
+	}
+}
+
+func TestAdmitWanA14BGPURejectsSmallVRAM(t *testing.T) {
+	prev := wanA14BGPUInventory
+	t.Cleanup(func() { wanA14BGPUInventory = prev })
+	wanA14BGPUInventory = func() (int, uint64) { return 1, 12 << 30 }
+	if err := admitWanA14BGPU(model.VideoGenerationConfig{Profile: wanProfile22T2VA14B}); err == nil {
+		t.Fatal("expected <14 GiB reject (503)")
+	}
+	wanA14BGPUInventory = func() (int, uint64) { return 1, 16 << 30 }
+	if err := admitWanA14BGPU(model.VideoGenerationConfig{Profile: wanProfile22T2VA14B}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAdmitWanA14BHostRAM(t *testing.T) {
+	prev := wanReadHostMem
+	t.Cleanup(func() { wanReadHostMem = prev })
+	cfg := model.VideoGenerationConfig{Profile: wanProfile22T2VA14B}
+
+	wanReadHostMem = func() (wanHostMem, error) {
+		return wanHostMem{TotalMemory: 40 << 30, FreeMemory: 28 << 30}, nil
+	}
+	if err := admitWanA14BHostRAM(cfg); err != nil {
+		t.Fatalf("40/28 should pass: %v", err)
+	}
+	wanReadHostMem = func() (wanHostMem, error) {
+		return wanHostMem{TotalMemory: 32 << 30, FreeMemory: 28 << 30}, nil
+	}
+	if err := admitWanA14BHostRAM(cfg); err == nil {
+		t.Fatal("expected total <40 GiB reject")
+	}
+	wanReadHostMem = func() (wanHostMem, error) {
+		return wanHostMem{TotalMemory: 40 << 30, FreeMemory: 20 << 30}, nil
+	}
+	if err := admitWanA14BHostRAM(cfg); err == nil {
+		t.Fatal("expected free <28 GiB reject")
+	}
+}
+
+func TestAdmitWanA14BMLXHostRAM(t *testing.T) {
+	prev := wanReadHostMem
+	t.Cleanup(func() { wanReadHostMem = prev })
+	cfg := model.VideoGenerationConfig{Profile: wanProfile22T2VA14BMLX}
+
+	wanReadHostMem = func() (wanHostMem, error) {
+		return wanHostMem{TotalMemory: 128 << 30, FreeMemory: 80 << 30}, nil
+	}
+	if err := admitWanA14BMLXHostRAM(cfg); err != nil {
+		t.Fatalf("128 GiB should pass: %v", err)
+	}
+	wanReadHostMem = func() (wanHostMem, error) {
+		return wanHostMem{TotalMemory: 64 << 30, FreeMemory: 50 << 30}, nil
+	}
+	if err := admitWanA14BMLXHostRAM(cfg); err == nil {
+		t.Fatal("expected <96 GiB UMA reject (503)")
+	}
+	wanReadHostMem = func() (wanHostMem, error) {
+		return wanHostMem{TotalMemory: 128 << 30, FreeMemory: 32 << 30}, nil
+	}
+	if err := admitWanA14BMLXHostRAM(cfg); err == nil {
+		t.Fatal("expected free <48 GiB reject (503)")
+	}
+}
+
+func TestBuildWanA14BCudaPayload(t *testing.T) {
+	prevPlat := wanA14BCudaPlatformErr
+	wanA14BCudaPlatformErr = func() error { return nil }
+	t.Cleanup(func() { wanA14BCudaPlatformErr = prevPlat })
+
+	root := findRepoRoot(t)
+	t.Setenv("ZEROLLAMA_REPO", root)
+	t.Setenv("ZEROLLAMA_VIDEO_CLI", "")
+	t.Setenv("ZEROLLAMA_WAN_CLI", "")
+
+	base := t.TempDir()
+	ckpt := filepath.Join(base, "Wan2.2-A14B-GGUF")
+	for _, sub := range []string{
+		"t2v/high_noise_model", "t2v/low_noise_model",
+		"i2v/high_noise_model", "i2v/low_noise_model",
+	} {
+		if err := os.MkdirAll(filepath.Join(ckpt, sub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(rel string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(ckpt, rel), []byte("gguf"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("t2v/high_noise_model/Wan2.2-T2V-A14B-HighNoise-Q4_K_M.gguf")
+	write("t2v/low_noise_model/Wan2.2-T2V-A14B-LowNoise-Q4_K_M.gguf")
+	write("i2v/high_noise_model/Wan2.2-I2V-A14B-HighNoise-Q4_K_M.gguf")
+	write("i2v/low_noise_model/Wan2.2-I2V-A14B-LowNoise-Q4_K_M.gguf")
+	write("umt5-xxl-encoder-Q4_K_M.gguf")
+	write("Wan2.1_VAE.safetensors")
+
+	venv := filepath.Join(base, "venv-a14b")
+	if err := os.MkdirAll(filepath.Join(venv, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(venv, "bin", "python3"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := model.ConfigV2{
+		ModalityBackends: map[string]string{model.ModalityVideoGeneration: model.BackendWan},
+		BackendPaths: map[string]string{
+			"wan_a14b_ckpt": ckpt,
+			"wan_a14b_venv": venv,
+			"wan_a14b_t5":   filepath.Join(ckpt, "umt5-xxl-encoder-Q4_K_M.gguf"),
+			"wan_a14b_vae":  filepath.Join(ckpt, "Wan2.1_VAE.safetensors"),
+		},
+		VideoGeneration: &model.VideoGenerationConfig{
+			Profile:    wanProfile22T2VA14B,
+			VRAMTier:   "16g",
+			Size:       "480x832",
+			Frames:     81,
+			Steps:      40,
+			TimeoutSec: 7200,
+		},
+	}
+	payload, err := buildWanVideoPayload(cfg, *cfg.VideoGeneration, "wan2.2-t2v-a14b", "a horse runs", nil, time.Now().UTC(), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.ToLower(payload.Env["WAN_A14B_HIGH_NOISE"]), "high_noise") {
+		t.Fatalf("high noise path: %q", payload.Env["WAN_A14B_HIGH_NOISE"])
+	}
+	if !strings.Contains(strings.ToLower(payload.Env["WAN_A14B_LOW_NOISE"]), "low_noise") {
+		t.Fatalf("low noise path: %q", payload.Env["WAN_A14B_LOW_NOISE"])
+	}
+	if !strings.HasSuffix(payload.Env["WAN_A14B_T5"], "Q4_K_M.gguf") {
+		t.Fatalf("T5: %q", payload.Env["WAN_A14B_T5"])
+	}
+	if !strings.Contains(payload.Env["WAN_A14B_VAE"], "Wan2.1_VAE") {
+		t.Fatalf("VAE: %q", payload.Env["WAN_A14B_VAE"])
+	}
+	if payload.Env["WAN_SIZE"] != "480x832" || payload.Env["WAN_FRAMES"] != "81" {
+		t.Fatalf("canvas: size=%q frames=%q", payload.Env["WAN_SIZE"], payload.Env["WAN_FRAMES"])
+	}
+	if payload.Env["WAN_A14B_VARIANT"] != "t2v" {
+		t.Fatalf("variant: %q", payload.Env["WAN_A14B_VARIANT"])
+	}
+	if payload.Env["WAN_FORCE_SDPA"] != "1" {
+		t.Fatalf("WAN_FORCE_SDPA: %q want 1 (SM120-safe)", payload.Env["WAN_FORCE_SDPA"])
+	}
+	if _, ok := payload.Env["WAN_A14B_CLIP"]; ok {
+		t.Fatal("CLIP path must not be set for I2V/T2V A14B")
+	}
+
+	staging := t.TempDir()
+	if err := os.WriteFile(filepath.Join(staging, "000.png"), []byte("img"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg.VideoGeneration.Profile = wanProfile22I2VA14B
+	payload, err = buildWanVideoPayload(cfg, *cfg.VideoGeneration, "wan2.2-i2v-a14b", "cat on beach", nil, time.Now().UTC(), staging, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload.Env["WAN_A14B_VARIANT"] != "i2v" {
+		t.Fatalf("i2v variant: %q", payload.Env["WAN_A14B_VARIANT"])
+	}
+	if payload.Env["WAN_A14B_INPUT_IMAGE"] == "" {
+		t.Fatal("expected WAN_A14B_INPUT_IMAGE")
+	}
+	if !strings.Contains(strings.ToLower(payload.Env["WAN_A14B_HIGH_NOISE"]), "i2v") {
+		t.Fatalf("i2v high noise should be under i2v/: %q", payload.Env["WAN_A14B_HIGH_NOISE"])
+	}
+}
+
+func TestBuildWanA14BMLXPayload(t *testing.T) {
+	prevPlat := wanA14BMLXPlatformErr
+	wanA14BMLXPlatformErr = func() error { return nil }
+	t.Cleanup(func() { wanA14BMLXPlatformErr = prevPlat })
+
+	root := findRepoRoot(t)
+	t.Setenv("ZEROLLAMA_REPO", root)
+
+	base := t.TempDir()
+	pack := filepath.Join(base, "Wan2.2-T2V-A14B-MLX")
+	if err := os.MkdirAll(filepath.Join(pack, "bf16"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	venv := filepath.Join(base, "venv-a14b-mlx")
+	if err := os.MkdirAll(filepath.Join(venv, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(venv, "bin", "python3"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(venv, "bin", "pocketai-wan-video"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := model.ConfigV2{
+		ModalityBackends: map[string]string{model.ModalityVideoGeneration: model.BackendWan},
+		BackendPaths: map[string]string{
+			"wan_a14b_mlx_dir":  pack,
+			"wan_a14b_mlx_venv": venv,
+		},
+		VideoGeneration: &model.VideoGenerationConfig{
+			Profile:    wanProfile22T2VA14BMLX,
+			VRAMTier:   "uma",
+			Size:       "832x480",
+			Frames:     81,
+			Steps:      40,
+			TimeoutSec: 14400,
+		},
+	}
+	payload, err := buildWanVideoPayload(cfg, *cfg.VideoGeneration, "wan2.2-t2v-a14b-mlx", "a horse runs", nil, time.Now().UTC(), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload.Env["WAN_A14B_MLX_MODEL"] != "bf16" {
+		t.Fatalf("precision: %q", payload.Env["WAN_A14B_MLX_MODEL"])
+	}
+	if payload.Env["WAN_SIZE"] != "832x480" {
+		t.Fatalf("size: %q", payload.Env["WAN_SIZE"])
+	}
+	if payload.Env["WAN_A14B_HIGH_NOISE"] != "" || payload.Env["WAN_A14B_T5"] != "" {
+		t.Fatal("MLX payload must not set GGUF paths")
+	}
+	if payload.Env["WAN_VENV"] != venv {
+		t.Fatalf("venv: %q", payload.Env["WAN_VENV"])
 	}
 }

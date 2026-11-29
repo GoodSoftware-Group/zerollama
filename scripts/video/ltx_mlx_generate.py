@@ -156,7 +156,7 @@ def main() -> int:
         rc = subprocess.call(cmd)
         if rc != 0:
             return rc
-        if not out.is_file() or out.stat().st_size < 1:
+        if not out.is_file() or out.stat().st_size < 1024:
             eprint(f"ltx-mlx produced no file at {out}")
             return 1
         progress(100.0, "done")

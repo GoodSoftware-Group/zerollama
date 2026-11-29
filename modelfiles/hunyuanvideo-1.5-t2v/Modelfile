@@ -1,0 +1,3 @@
+# Config-only HunyuanVideo 1.5 T2V 480p CFG-distilled (16GB NVIDIA).
+# Register: ../../scripts/video/register_hunyuan_models.sh
+# Install: ../../scripts/video/install_hunyuan_video.sh --profile 1.5

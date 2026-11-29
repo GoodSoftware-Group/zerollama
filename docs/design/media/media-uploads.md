@@ -21,7 +21,7 @@ Package: [`server/media/`](../../../server/media). Handlers: [`server/media_hand
 | Client must not invent digests | Server hashes on PUT; response returns `digest` | Clients cannot lie about content; miss recovery is re-upload, not “fix digest” |
 | Soft state, not model layers | Separate tree under `…/media/` with TTL + CAS byte-cap LRU | Frames are disposable; models are not |
 | No refcounting | Delete/TTL drops **pointers**; CAS may linger until LRU | Refcounts need pin/unpin from every job path; agents can simply re-PUT on `media_missing` |
-| Multi-backend later (Wan, RIFE, morph) | Store `kind` (`image` / `video` / `other`); validate at create | Same upload API; runners reject wrong kinds with `media_type_mismatch` |
+| Multi-backend later (Wan, RIFE, morph, dancer) | Store `kind` (`image` / `video` / `audio` / `other`); validate at create | Same upload API; runners reject wrong kinds with `media_type_mismatch` |
 | Create must not race CAS eviction mid-job | Materialize (hardlink/copy) into `$OLLAMA_MODELS/generated/keyframes/kf-*` at submit | Job holds stable paths even if CAS LRU deletes the original blob |
 | Staging must not fill disk | Cleanup on submit failure; wrapper `VIDEO_CLEANUP_KEYFRAME_DIR=1` removes staging after run | Failed QoS / train submit must not orphan dirs |
 | Labels must be path-safe | `[A-Za-z0-9._-]{1,128}` for session and label | Prevents traversal / weird filesystem names from agent UUIDs |
@@ -43,7 +43,8 @@ Package: [`server/media/`](../../../server/media). Handlers: [`server/media_hand
 | Kind | Cap | Why |
 |------|-----|-----|
 | Image PUT | 25 MiB | Keyframes / stills; keeps abuse and RAM bounded |
-| Video PUT | 256 MiB | Future clip morph inputs; larger than images by design |
+| Video PUT | 256 MiB | Driving clips / morph inputs; larger than images by design |
+| Audio PUT | 256 MiB | Wan-Dancer music (wav/mp3/flac/ogg/m4a); same cap as video |
 | Other / unknown | 25 MiB | Fail closed to the tighter budget |
 | `POST /v1/videos` JSON | 8 MiB | Force large payloads onto `/v1/media` (middleware `MaxBytesReader`) |
 
@@ -81,6 +82,81 @@ Alternate refs without `media_session`: `"keyframes": ["<session>/kf0", …]`.
 
 See [wan-t2v.md § Keyframe → inbetweens](wan-t2v.md#keyframe--inbetweens-ti2v) for semantics (N−1 start-conditioned segments + final still).
 
+## Agent workflow (Animate-14B)
+
+Character animation / replacement needs one **image** and one **video**, not TI2V keyframes.
+
+1. `PUT` the character still (`kind=image`) and the driving clip (`kind=video`).
+2. `POST /v1/videos` with `model=wan2.2-animate-14b`:
+
+```json
+{
+  "model": "wan2.2-animate-14b",
+  "prompt": "recorded, not a motion caption",
+  "size": "1280x720",
+  "options": {
+    "media_session": "<session>",
+    "reference_image": "character",
+    "driving_video": "motion",
+    "animate_mode": "animation",
+    "frames": 77,
+    "steps": 20,
+    "fps": 30,
+    "max_seconds": 5,
+    "refert_num": 1
+  }
+}
+```
+
+`animate_mode` is `animation` (default) or `replacement`. `frames` is the chunk length (`4n+1`); output length follows the trimmed driving clip. `max_seconds` defaults to 5 and rejects values above 15. CUDA only (Darwin **400**). Install with `./scripts/video/install_wan_video.sh --profile animate`.
+
+## Agent workflow (Animate-2 14B)
+
+Same media contract as Animate-14B (`reference_image` + `driving_video`). The DiT consumes the driving video directly (no pose/SAM). **`prompt` is the appearance caption** passed to T5.
+
+```json
+{
+  "model": "wan2.2-animate-2-14b",
+  "prompt": "a woman in a red jacket standing outdoors",
+  "size": "720x1280",
+  "options": {
+    "media_session": "<session>",
+    "reference_image": "character",
+    "driving_video": "motion",
+    "frames": 81,
+    "steps": 40,
+    "fps": 24,
+    "max_seconds": 5
+  }
+}
+```
+
+Published floor: **8×A800 @720p** / **2×A800 @480p** (≤832×480 when fewer than 8 GPUs; reject a single GPU). Largest GPU under ~80 GiB → **503**. Host: ≥64 GiB installed / ≥40 GiB free. No `animate_mode` / `refert_num`. Not for 16 GB. Install: `./scripts/video/install_wan_video.sh --profile animate2` (separate `venv-animate2`). Darwin **400**.
+
+## Agent workflow (Wan-Dancer 14B)
+
+Music-to-dance needs one **image** and one **audio** file (not a driving video).
+
+1. `PUT` the reference still (`kind=image`) and the music (`kind=audio`; `audio/wav`, `audio/mpeg`, `audio/flac`, `audio/ogg`, `audio/mp4`). For m4a, send `Content-Type: audio/mp4` (or rely on `ftyp` M4A sniff); a bare MPEG-4 video sniff is not treated as music.
+2. `POST /v1/videos` with `model=wan-dancer-14b`:
+
+```json
+{
+  "model": "wan-dancer-14b",
+  "prompt": "a dancer in a red dress performing a rhythmic routine",
+  "size": "720x1280",
+  "options": {
+    "media_session": "<session>",
+    "reference_image": "character",
+    "music": "track",
+    "max_seconds": 60,
+    "dance_style": "kpop"
+  }
+}
+```
+
+`prompt` is the dance caption. Optional `dance_style` is `kpop`, `chinese`, `street`, `tap`, or `latin` (selects upstream global/local prompt pairs). With no style, the caption is written to both prompt files. `max_seconds` defaults to 60 (floor 5, cap 90). Job runs **global then local** `torchrun` over all eight GPUs (no single-GPU pin). Published machine: **8×A800 80GB**, host ≥512 GiB / ≥448 GiB free. Exact GPU count ≠8 → **400**; smallest GPU under ~80 GiB → **503**. Install: `./scripts/video/install_wan_video.sh --profile dancer` (Python 3.10 `venv-dancer`). Darwin **400**. A single card is not this tag.
+
 ---
 
 ## Error codes (video create)
@@ -88,8 +164,8 @@ See [wan-t2v.md § Keyframe → inbetweens](wan-t2v.md#keyframe--inbetweens-ti2v
 | `error.code` | When | Agent action |
 |--------------|------|--------------|
 | `media_missing` | Label gone, TTL expired, or CAS evicted | Re-PUT listed labels; retry POST |
-| `media_type_mismatch` | Wan keyframe is not `kind=image` | Upload images for Wan; video kinds reserved for future morph |
-| (plain 400) | T2V profile + keyframes, LTX `last_frame_image`, bad refs, etc. | Fix model/profile or options |
+| `media_type_mismatch` | Wan TI2V keyframe is not `kind=image`, animate refs have the wrong kind, or dancer music is not audio | TI2V: images only; Animate: `reference_image`=image, `driving_video`=video; Dancer: `reference_image`=image, `music`=audio |
+| (plain 400) | T2V profile + keyframes, animate/dancer + keyframes, Darwin animate/dancer, bad `refert_num` / `max_seconds`, LTX `last_frame_image`, bad refs, not-8 GPUs for dancer, etc. | Fix model/profile or options |
 
 **Why structured codes:** Agents can branch on `media_missing` without scraping English messages. Digests are **not** required on retry — only labels.
 
@@ -122,7 +198,7 @@ flowchart LR
 
 | Backend | Status | Uses media how |
 |---------|--------|----------------|
-| `wan` | Shipped | Images → TI2V multi-keyframe / single start frame |
+| `wan` | Shipped | Images → TI2V multi-keyframe / single start frame; Animate uses one image + one video |
 | `rife` | Reserved | Classical optical-flow inbetweens on the same labels |
 | Video morph | Roadmap | `kind=video` clips via same PUT surface |
 
@@ -154,6 +230,10 @@ flowchart LR
 | **400** `media_missing` | TTL, LRU, or never uploaded — re-PUT |
 | **400** `media_type_mismatch` | Uploaded video/other as Wan keyframe |
 | **400** keyframes + `wan2.1-t2v` | Need TI2V profile (`wan2.2-ti2v-5b`) |
+| **400** keyframes + animate profiles | Use `reference_image` + `driving_video` |
+| **400** animate on Darwin | CUDA-only profile |
+| **400** Animate-2 with &lt;2 GPUs, or 720p with &lt;8 | Use ≥2 GPUs at ≤832×480, or 8+ for 720p |
+| **503** Animate-2 largest GPU ≪80 GiB | Needs A800-class shards; 16/24 GB cards cannot hold the load |
 | Staging dirs left under `generated/keyframes/` | Submit failed before wrapper ran, or cleanup flag unset — safe to delete `kf-*` dirs when no job is running |
 
 **Why lazy media store init:** `$OLLAMA_MODELS` can be set after package init in tests and some wrappers; constructing the store on first request reads the live env.

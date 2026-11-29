@@ -92,6 +92,11 @@ def build_cmd(env: dict[str, str]) -> list[str] | None:
     return cmd
 
 
+def artifact_ok(path: str) -> bool:
+    p = Path(path)
+    return p.is_file() and p.stat().st_size >= 1024
+
+
 def main() -> int:
     cli = (
         os.environ.get("VIDEO_CLI")
@@ -117,9 +122,15 @@ def main() -> int:
         if nsteps >= 8:
             run_env.setdefault("H3_SAMPLER", "res_multistep")
     rc = subprocess.call(cmd, env=run_env)
-    if rc == 0:
-        print("PROGRESS: 100 done", flush=True)
-    return rc
+    if rc != 0:
+        return rc
+    out = os.environ.get("WAN_OUTPUT_PATH") or os.environ.get("VIDEO_OUTPUT_PATH") or ""
+    if not artifact_ok(out):
+        print(f"ERROR: video-cli exited 0 but output missing or too small: {out}", file=sys.stderr)
+        return 1
+    print("PROGRESS: 100 done", flush=True)
+    print("TRAINING_COMPLETE", flush=True)
+    return 0
 
 
 if __name__ == "__main__":

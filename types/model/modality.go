@@ -72,6 +72,9 @@ const (
 	// BackendH3 is Darwin video-c MiniMax-H3 (`--family h3 --generate`). Tiny T2VA
 	// (5×32²) and 768-canvas T2VA (1 layer); not 50-layer host. See docs/design/media/video-c.md.
 	BackendH3 = "h3"
+	// BackendHunyuan is HunyuanVideo 1.5 (8.3B DiT): official generate.py on 16GB CUDA
+	// (480p CFG-distilled) or PocketAI MLX bf16 on Darwin UMA. See docs/design/media/hunyuan-video.md.
+	BackendHunyuan = "hunyuan"
 	// BackendRIFE is reserved for classical optical-flow inbetweens (not shipped yet).
 	// WHY reserve the name now: same /v1/videos + /v1/media contracts as Wan so agents
 	// and OpenAPI do not learn a second upload protocol when classical inbetweens ship.

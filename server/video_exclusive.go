@@ -13,8 +13,9 @@ import (
 const (
 	videoExclusiveModelKey     = gpuMediaModelKey
 	videoExclusivePollInterval = 500 * time.Millisecond
-	// Cap how long we keep exclusive if status polling fails (Wan timeouts are ≤1h typically).
-	videoExclusiveWatchLimit = 3 * time.Hour
+	// Cap how long we keep exclusive if status polling fails.
+	// Must cover the longest video timeout (wan2.2-t2v-a14b-mlx = 4h) plus slack.
+	videoExclusiveWatchLimit = 5 * time.Hour
 )
 
 // videoExclusiveRequested is true unless the client opts out with fulfillment none/off.

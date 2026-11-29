@@ -61,6 +61,31 @@ HAS_BNB = False
 _TRAINING_STACK_READY = False
 
 
+# Video stubs under 1 KiB are not clips. Audio matches the music writer, which rejects under 44 bytes.
+_MIN_VIDEO_ARTIFACT_BYTES = 1024
+_MIN_AUDIO_ARTIFACT_BYTES = 44
+_AUDIO_ARTIFACT_EXTS = {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".aac"}
+
+
+def _min_artifact_bytes(path: str) -> int:
+    ext = os.path.splitext(path)[1].lower()
+    if ext in _AUDIO_ARTIFACT_EXTS:
+        return _MIN_AUDIO_ARTIFACT_BYTES
+    return _MIN_VIDEO_ARTIFACT_BYTES
+
+
+def run_script_artifact_ready(path: Optional[str]) -> Optional[str]:
+    """Return path only when it is a real media file. Empty files and directories are not done."""
+    if not path:
+        return None
+    try:
+        if os.path.isfile(path) and os.path.getsize(path) >= _min_artifact_bytes(path):
+            return str(path)
+    except OSError:
+        return None
+    return None
+
+
 def _ensure_training_stack() -> None:
     """Import torch/transformers/peft once. Required for train jobs, not run_script."""
     global torch, AutoModelForCausalLM, AutoTokenizer, TrainingArguments, Trainer
@@ -1198,7 +1223,7 @@ def _write_video_artifact_sidecar(job: Job, output_path: str) -> None:
     """Durable {id}.json next to the mp4 so GET /v1/videos survives queue wipe / OOM restart."""
     try:
         out = Path(output_path)
-        if not out.is_file() or out.stat().st_size < 1:
+        if not out.is_file() or out.stat().st_size < _min_artifact_bytes(str(out)):
             return
         ttl_raw = os.environ.get("ZEROLLAMA_VIDEO_ARTIFACT_TTL", "").strip()
         ttl_sec = 24 * 3600
@@ -1327,6 +1352,28 @@ def _run_script_preexec(extra_env: Dict[str, Any]):
 
     return _preexec
 
+
+def _kill_run_script_tree(process: "subprocess.Popen[Any]") -> None:
+    """SIGKILL the run_script session (wrapper + torchrun ranks), not only the launcher PID.
+
+    WHY: Wan-Dancer / Animate-2 launch torchrun children; killing only the wrapper leaves
+    eight GPU workers holding the exclusive lease's devices after timeout/teardown.
+    Requires start_new_session=True on Popen so process.pid is the session leader.
+    """
+    if process.poll() is not None:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError, AttributeError):
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
+    try:
+        process.wait(timeout=5)
+    except Exception:
+        pass
+
 def _resolve_script_python(request: Dict[str, Any], extra_env: Dict[str, Any]) -> str:
     """Pick the interpreter for run_script jobs (Wan venv when configured).
 
@@ -1392,6 +1439,7 @@ def run_local_script(request: Dict[str, Any]) -> Dict[str, Any]:
         
         # Merge stderr into stdout so wrapper diagnostics (eprint) and child output
         # are captured in one stream (matches wan_video_generate.py for generate.py).
+        # start_new_session: timeout/teardown can killpg torchrun + ranks with the wrapper.
         preexec = _run_script_preexec(extra_env)
         process = subprocess.Popen(
             cmd,
@@ -1402,6 +1450,7 @@ def run_local_script(request: Dict[str, Any]) -> Dict[str, Any]:
             text=True,
             bufsize=1,  # Line buffered
             preexec_fn=preexec,
+            start_new_session=True,
         )
 
         stdout_lines: List[str] = []
@@ -1426,15 +1475,7 @@ def run_local_script(request: Dict[str, Any]) -> Dict[str, Any]:
         )
 
         def _artifact_ready() -> Optional[str]:
-            output_path = request.get("output_path")
-            if not output_path:
-                return None
-            try:
-                if os.path.isfile(output_path) and os.path.getsize(output_path) >= 1:
-                    return str(output_path)
-            except OSError:
-                return None
-            return None
+            return run_script_artifact_ready(request.get("output_path"))
 
         def _keep_stdout(line: str) -> None:
             stdout_lines.append(line)
@@ -1519,14 +1560,11 @@ def run_local_script(request: Dict[str, Any]) -> Dict[str, Any]:
                 if process.poll() is not None:
                     return
                 print(
-                    "WORKER: SIGKILL run_script child after TRAINING_COMPLETE "
-                    "(skip mmgp/torch teardown OOM)",
+                    "WORKER: SIGKILL run_script process group after TRAINING_COMPLETE "
+                    "(skip mmgp/torch teardown OOM; reclaim torchrun ranks)",
                     flush=True,
                 )
-                try:
-                    process.kill()
-                except ProcessLookupError:
-                    pass
+                _kill_run_script_tree(process)
 
             if teardown_grace_sec <= 0:
                 _kill_teardown()
@@ -1579,7 +1617,12 @@ def run_local_script(request: Dict[str, Any]) -> Dict[str, Any]:
         try:
             return_code = process.wait(timeout=timeout_secs)
         except subprocess.TimeoutExpired:
-            process.kill()
+            print(
+                f"WORKER: run_script timed out after {timeout_secs}s; "
+                "killing process group (wrapper + torchrun ranks)",
+                flush=True,
+            )
+            _kill_run_script_tree(process)
             return {
                 "status": "error",
                 "error": f"Script timed out after {timeout_secs} seconds",
@@ -1591,11 +1634,15 @@ def run_local_script(request: Dict[str, Any]) -> Dict[str, Any]:
         if stdout_thread.is_alive():
             print("WORKER: script stdout reader still running after process exit", flush=True)
 
-        output_path = _artifact_ready() or (
-            request.get("output_path")
-            if request.get("output_path") and os.path.exists(request.get("output_path"))
-            else None
-        )
+        requested = request.get("output_path")
+        output_path = _artifact_ready()
+        if requested and os.path.exists(requested) and not output_path:
+            return {
+                "status": "error",
+                "error": f"output at {requested} is empty, too small, or not a file",
+                "return_code": return_code,
+                "stdout": "\n".join(stdout_lines[-100:]),
+            }
 
         # Success if clean exit, or early-complete + artifact (SIGKILL/-9 is expected).
         if return_code != 0:
@@ -1626,8 +1673,6 @@ def run_local_script(request: Dict[str, Any]) -> Dict[str, Any]:
         }
         if output_path:
             result["output_path"] = output_path
-        elif request.get("output_path") and os.path.exists(request.get("output_path")):
-            result["output_path"] = request.get("output_path")
         return result
         
     except Exception as e:

@@ -24,6 +24,12 @@ class TestLtxWeights(unittest.TestCase):
         self.assertIn("ltxv-2b-0.9.8-distilled-fp8.safetensors", names)
         self.assertNotIn("ltxv_0.9.8_13B_distilled_quanto_bf16_int8.safetensors", names)
 
+    def test_22b_is_not_2b(self):
+        self.assertTrue(mod.is_ltx2("ltx2_25_22B_distilled"))
+        self.assertFalse(mod.is_ltxv_2b("ltx2_25_22B_distilled"))
+        self.assertFalse(mod.is_ltxv_2b("ltxv_22b"))
+        self.assertTrue(mod.is_ltxv_2b("ltxv_2b_distilled"))
+
     def test_13b_names(self):
         names = mod.weight_names("ltxv_distilled")
         self.assertIn("ltxv_0.9.8_13B_distilled_quanto_bf16_int8.safetensors", names)

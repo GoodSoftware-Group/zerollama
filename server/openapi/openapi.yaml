@@ -3872,12 +3872,20 @@ components:
           type: object
           additionalProperties: true
           description: >
-            Backend options. Wan: frames, steps, media_session, keyframes (label list
-            after PUT /v1/media/{session}/{label}). LTX MLX: first_frame_image or
-            keyframes[0] is I2V `--image`; last_frame_image or a second still is 400
-            (no last-frame VAE in community ltx-mlx). H3 T2VA: layers (DiT depth, default 24,
-            cap 50; host 50 is rank-1 gray). WHY labels not inline bytes: keep
-            create JSON small; CAS + media_missing recovery — docs/design/media/media-uploads.md.
+            Backend options. Wan TI2V: frames, steps, media_session, keyframes (label list
+            after PUT /v1/media/{session}/{label}). Wan Animate-14B: reference_image (image)
+            + driving_video (video), animate_mode (animation|replacement), fps, max_seconds
+            (default 5, cap 15), refert_num (1|5), frames as 4n+1 clip_len. Wan Animate-2
+            14B: same reference_image + driving_video; prompt is the appearance caption;
+            no animate_mode/refert_num; 8×A800 @720p / 2×A800 @480p floor (min 2 GPUs).
+            Wan-Dancer 14B: reference_image (image) + music (audio); prompt is the dance
+            caption; optional dance_style (kpop|chinese|street|tap|latin); max_seconds
+            default 60 (floor 5, cap 90); exactly 8×A800-class GPUs; two torchrun stages.
+            LTX MLX: first_frame_image or keyframes[0] is I2V `--image`; last_frame_image or a
+            second still is 400 (no last-frame VAE in community ltx-mlx). H3 T2VA: layers
+            (DiT depth, default 24, cap 50; host 50 is rank-1 gray). WHY labels not inline
+            bytes: keep create JSON small; CAS + media_missing recovery —
+            docs/design/media/media-uploads.md.
     MediaPutResponse:
       type: object
       properties:
@@ -3892,7 +3900,7 @@ components:
           format: int64
         kind:
           type: string
-          enum: [image, video, other]
+          enum: [image, video, audio, other]
     MediaSessionList:
       type: object
       properties:
@@ -3914,7 +3922,7 @@ components:
                 type: string
               kind:
                 type: string
-                enum: [image, video, other]
+                enum: [image, video, audio, other]
     ChatCompletionRequest:
       type: object
       required: [model, messages]
@@ -7213,6 +7221,13 @@ paths:
         (default 24h), then the prune loop removes them. Host RAM floors:
         `GET /api/status` → `inference.host_memory.available_bytes` /
         `.video_admit`.
+        Wan 2.2 A14B: `wan2.2-t2v-a14b` / `wan2.2-i2v-a14b` are DiffSynth-Engine
+        Q4 on 16GB NVIDIA (Darwin 400); `wan2.2-t2v-a14b-mlx` is MLX bf16 on
+        128GB Apple UMA (Linux 400). `video-cli --family wan` remains Wan 2.1 1.3B.
+        HunyuanVideo 1.5: `hunyuanvideo-1.5-t2v` / `hunyuanvideo-1.5-i2v` are
+        official generate.py 480p CFG-distilled on 16GB NVIDIA (Darwin 400);
+        `hunyuanvideo-1.5-t2v-mlx` is PocketAI MLX bf16 on Apple UMA ≥48 GiB
+        (Linux 400). Tencent Hunyuan Community License excludes EU/UK/South Korea.
       operationId: createVideo
       requestBody:
         required: true

@@ -1,0 +1,24 @@
+{
+  "capabilities": ["video_gen"],
+  "modality_backends": { "video_generation": "hunyuan" },
+  "video_generation": {
+    "runner": "hunyuan15-cuda",
+    "profile": "hunyuanvideo-1.5-i2v",
+    "vram_tier": "16g",
+    "size": "832x480",
+    "frames": 121,
+    "steps": 50,
+    "precision": "bf16",
+    "quant": "cfg-distilled",
+    "offload_model": true,
+    "timeout_sec": 7200
+  },
+  "backend_paths": {
+    "hunyuan15_repo": "~/.zerollama/third_party/hunyuan/HunyuanVideo-1.5",
+    "hunyuan15_ckpt": "~/.zerollama/third_party/hunyuan/HunyuanVideo-1.5/ckpts",
+    "hunyuan15_venv": "~/.zerollama/third_party/hunyuan/venv-hunyuan15"
+  },
+  "architecture": "amd64",
+  "os": "linux",
+  "rootfs": { "type": "layers", "diff_ids": [] }
+}

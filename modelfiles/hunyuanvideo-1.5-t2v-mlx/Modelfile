@@ -1,0 +1,4 @@
+# Config-only HunyuanVideo 1.5 T2V MLX bf16 (128GB Apple UMA; PocketAI pack).
+# Register: ../../scripts/video/register_hunyuan_models.sh
+# Install: ../../scripts/video/install_hunyuan_video.sh --profile 1.5-mlx
+# Gated HF pack; Tencent Hunyuan Community License excludes EU/UK/South Korea.

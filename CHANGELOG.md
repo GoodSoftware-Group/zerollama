@@ -4,6 +4,46 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### HunyuanVideo 1.5 (16GB NVIDIA + 128GB UMA MLX)
+
+**Why:** HunyuanVideo 1.5 (8.3B DiT) was missing from `/v1/videos`. A 16 GB card runs the official 480p CFG-distilled pipeline with offload; a 128 GB Apple UMA box runs the PocketAI MLX bf16 pack.
+
+**Shipped:** Backend `hunyuan`. Tags `hunyuanvideo-1.5-t2v` / `hunyuanvideo-1.5-i2v` (`generate.py`, 480p distilled, host ≥64/40 GiB, GPU under ~14 GiB → 503; Darwin 400; Glyph required; SigLIP optional for T2V via install soft-missing patch on loader **and** `auto_offload_model`, required for I2V) and `hunyuanvideo-1.5-t2v-mlx` (PocketAI `v1.1.0-bf16`, 832×480 / 81 frames / 10 steps, UMA ≥48/36 GiB; Linux 400). Canvas only `832x480` / `480x832` (aspect passed as `W:H` so the crop list does not snap `16:9` to 848×480). Install `--profile 1.5` / `1.5-mlx`. Tencent Hunyuan Community License excludes EU/UK/South Korea (documented, not geo-blocked).
+
+Doc: [hunyuan-video.md](docs/design/media/hunyuan-video.md).
+
+### Wan 2.2 A14B (16GB NVIDIA Q4 + 128GB UMA MLX)
+
+**Why:** Base Wan 2.2 T2V/I2V A14B was missing from `/v1/videos`. A 16 GB discrete GPU cannot hold bf16 experts; a 128 GB Apple UMA box can. Same model family, two device solutions.
+
+**Shipped:** Tags `wan2.2-t2v-a14b` / `wan2.2-i2v-a14b` (DiffSynth-Engine 0.7.0 Q4 GGUF, `cpu_offload`, SDPA, 480×832 max area, host ≥40/28 GiB, GPU under ~14 GiB → 503; Darwin 400) and `wan2.2-t2v-a14b-mlx` (PocketAI MLX bf16, 832×480, UMA ≥96 GiB / free ≥48 GiB; Linux 400). Exclusive GPU hold covers the 4 h MLX timeout. Install `--profile a14b` / `a14b-mlx` (not part of `all`). Does not use `video-cli --family wan` or `generate.py`.
+
+Doc: [wan-t2v.md](docs/design/media/wan-t2v.md).
+
+### Wan-Dancer-14B
+
+**Why:** Music-to-dance ([Wan-Video/Wan-Dancer](https://github.com/Wan-Video/Wan-Dancer)) is a different stack from Animate: a reference still plus music, two `torchrun` stages over eight GPUs, not character replacement.
+
+**Shipped:** Tag `wan-dancer-14b`. `options.reference_image` + `options.music` (`kind=audio`, up to 256 MiB; m4a/`audio/mp4` classifies as audio). Global then local torchrun (48 / 24 steps; `--height`/`--width` from size). Published floor **8×A800 80GB** with ≥512 GiB host (2 GiB MemTotal slack) / ≥448 GiB free; not-8 GPUs → 400, small VRAM → 503. Separate `venv-dancer` (Python 3.10 + cu124 re-pinned after editable install; `librosa<1` for `beat.tempo`; flash_attn required). Timeout kills the torchrun process group. Install: `./scripts/video/install_wan_video.sh --profile dancer`. A single card is not this tag.
+
+Doc: [wan-t2v.md](docs/design/media/wan-t2v.md), [media-uploads.md](docs/design/media/media-uploads.md).
+
+### Wan2.2-Animate-2-14B
+
+**Why:** Animate-2 ([Wan-Video/Wan-Animate-2](https://github.com/Wan-Video/Wan-Animate-2)) feeds the driving video straight into the DiT (no pose/SAM preprocess). That is a different stack from the shipped Animate-14B pose pipeline.
+
+**Shipped:** Tag `wan2.2-animate-2-14b`. Same `reference_image` + `driving_video` media contract; prompt is the appearance caption. Separate `venv-animate2` (torch cu126 pin). Published floor is **8×A800 @720p** / **2×A800 @480p**; refuse &lt;2 GPUs or 720p on &lt;8 (400), under ~80 GiB GPU (503), and host free &lt;40 GiB. Nested HF weight layout is recognized. Install: `./scripts/video/install_wan_video.sh --profile animate2`. Not for 16 GB cards.
+
+Doc: [wan-t2v.md](docs/design/media/wan-t2v.md), [media-uploads.md](docs/design/media/media-uploads.md).
+
+### Wan2.2-Animate-14B
+
+**Why:** Character animation and replacement need a driving video plus a character still. That path was missing from the local `/v1/videos` presets.
+
+**Shipped:** Tag `wan2.2-animate-14b` (24g CUDA). `options.reference_image` + `options.driving_video` via `/v1/media`, optional `animate_mode` / `max_seconds` / `refert_num`. Install: `./scripts/video/install_wan_video.sh --profile animate`. The 14B DiT stays fully on GPU; driving clips are trimmed (default 5s, cap 15s). Darwin returns 400.
+
+Doc: [wan-t2v.md](docs/design/media/wan-t2v.md), [media-uploads.md](docs/design/media/media-uploads.md).
+
 ### Prompt reuse (Kinetic ideas, llama.cpp 0162–0186) — Nov 2026
 
 **Why:** an agent resends the same tools and rules every turn. A cold prompt was left on the existing matmul. Burst int8 GEMM was not ported, so Metal, CUDA, and Arc decode tok/s are unchanged. The series makes a saved prompt restorable, and only when the copy is faster than running it.

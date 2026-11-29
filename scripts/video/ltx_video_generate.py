@@ -46,11 +46,13 @@ def is_ltx2(model_type: str) -> bool:
 
 
 def is_ltxv_2b(model_type: str) -> bool:
-    """LTXV 2B distilled only — not LTX-2.x."""
+    """LTXV 2B distilled only — not LTX-2.x and not a 22B name ('2b' is inside '22b')."""
     t = (model_type or "").lower()
     if is_ltx2(t):
         return False
-    return "2b" in t or t == "ltxv_2b_distilled"
+    if "22b" in t:
+        return False
+    return t == "ltxv_2b_distilled" or "ltxv_2b" in t or "ltxv-2b" in t
 
 
 def weight_names(model_type: str) -> list[str]:
@@ -519,7 +521,7 @@ def run_generate(repo: Path, ckpt: Path, settings: dict, output: Path) -> int:
     progress(94.0, "copying artifact")
     output.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, output)
-    if not output.is_file() or output.stat().st_size < 1:
+    if not output.is_file() or output.stat().st_size < 1024:
         eprint(f"failed to write {output}")
         return 1
     # Durable sidecar before TRAINING_COMPLETE so GET /content survives job wipe / OOM.

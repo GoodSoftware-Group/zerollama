@@ -25,3 +25,4 @@ Video, music, image, mesh, and voice.
 - [Wan Pure-C client → video-c](./wan-c.md)
 - [Wan CPU worker (optional accelerator) — plan](./wan-cpu-worker.md)
 - [Wan text-to-video (zerollama)](./wan-t2v.md)
+- [HunyuanVideo 1.5 (CUDA + MLX)](./hunyuan-video.md)

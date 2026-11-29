@@ -52,8 +52,15 @@ rather than assuming the request shape is wrong.
 - zerollama server running with `OLLAMA_TRAINING=true` (default when the
   embedded PyTorch worker is available) — otherwise `POST /v1/videos`
   returns `503`
-- GPU with ~16GB for the shipped presets (`wan2.1-t2v-1.3b`, `wan2.2-ti2v-5b`)
-- Wan repo + checkpoints installed and registered (see Install below)
+- GPU with ~16GB for the shipped T2V/TI2V presets (`wan2.1-t2v-1.3b`, `wan2.2-ti2v-5b`)
+- CUDA GPU with ~24GB+ for `wan2.2-animate-14b` (Darwin returns 400)
+- Animate-2 (`wan2.2-animate-2-14b`): published **8×A800 @720p** / **2×A800 @480p** (min 2 GPUs); not for 16 GB
+- Wan-Dancer (`wan-dancer-14b`): published **8×A800 80GB** + ≥512 GiB host RAM; music + still; not a single-card tag
+- Wan 2.2 A14B Q4 (`wan2.2-t2v-a14b` / `wan2.2-i2v-a14b`): **16 GB NVIDIA** + DiffSynth-Engine; Darwin returns 400
+- Wan 2.2 A14B MLX (`wan2.2-t2v-a14b-mlx`): **128 GB Apple UMA** bf16; Linux returns 400; T2V only
+- HunyuanVideo 1.5 CUDA (`hunyuanvideo-1.5-t2v` / `hunyuanvideo-1.5-i2v`): **16 GB NVIDIA** + official `generate.py` 480p CFG-distilled; Darwin returns 400; I2V needs gated SigLIP
+- HunyuanVideo 1.5 MLX (`hunyuanvideo-1.5-t2v-mlx`): Apple UMA ≥48 GiB bf16; Linux returns 400; T2V only; Tencent license excludes EU/UK/South Korea
+- Wan / Hunyuan repos + checkpoints installed and registered (see Install below)
 
 ## API Contract
 
@@ -66,7 +73,12 @@ rather than assuming the request shape is wrong.
 | `/v1/videos/:id` | `GET` | Poll job status/progress. |
 | `/v1/videos/:id/content` | `GET` | Download the finished `video/mp4` when `status` is `completed`. |
 
-`options` for Wan: `frames`, `steps`, and for TI2V keyframes `media_session` + `keyframes` (label list).
+`options` for Wan TI2V: `frames`, `steps`, and `media_session` + `keyframes` (label list).
+For Animate-14B: `reference_image`, `driving_video`, `animate_mode`, `fps`, `max_seconds`, `refert_num`.
+For Animate-2: `reference_image`, `driving_video`, `fps`, `max_seconds` (prompt = appearance caption).
+For Wan-Dancer: `reference_image`, `music` (audio), `max_seconds` (default 60, cap 90), optional `dance_style` (`kpop`/`chinese`/`street`/`tap`/`latin`); prompt = dance caption.
+For A14B I2V (`wan2.2-i2v-a14b`): `reference_image` or a single keyframe still. A14B T2V CUDA/MLX are text-only.
+For HunyuanVideo 1.5 I2V (`hunyuanvideo-1.5-i2v`): `reference_image` or a single keyframe still. Hunyuan T2V CUDA/MLX are text-only (480p; 720p refused).
 `seconds` is accepted for OpenAI compatibility but frame count is driven by `options.frames`.
 
 On missing/evicted media, POST returns **400** with `error.code=media_missing` and `error.missing_labels` — re-PUT those labels and retry.
@@ -121,6 +133,63 @@ JOB=$(curl -s -X POST http://localhost:11434/v1/videos \
 Wan runs start-conditioned segments between consecutive starts, then **appends a short still of the final keyframe** so the output ends on that image. True end-frame diffusion control lands with a later FLF backend.
 
 **Why the still:** TI2V conditions on start frames only today; without the still the final label would be unused.
+
+### Character animation (Animate-14B)
+
+```bash
+SID=anim-$(uuidgen)
+curl -X PUT "http://localhost:11434/v1/media/${SID}/character" -H 'Content-Type: image/jpeg' --data-binary @character.jpg
+curl -X PUT "http://localhost:11434/v1/media/${SID}/motion" -H 'Content-Type: video/mp4' --data-binary @drive.mp4
+JOB=$(curl -s -X POST http://localhost:11434/v1/videos \
+  -H 'Content-Type: application/json' \
+  -d "{
+    \"model\": \"wan2.2-animate-14b\",
+    \"prompt\": \"character motion\",
+    \"options\": {
+      \"media_session\": \"${SID}\",
+      \"reference_image\": \"character\",
+      \"driving_video\": \"motion\",
+      \"animate_mode\": \"animation\",
+      \"max_seconds\": 5,
+      \"refert_num\": 1
+    }
+  }")
+```
+
+Requires `./scripts/video/install_wan_video.sh --profile animate` and a CUDA host with ~24 GB VRAM.
+
+### Character animation (Animate-2)
+
+Same PUT image + video as Animate-14B. Use `model=wan2.2-animate-2-14b` and put the **appearance caption** in `prompt` (no `animate_mode` / `refert_num`). Default size `720x1280` needs 8×A800-class GPUs; on 2 GPUs stay at ≤832×480. A single GPU is refused.
+
+```bash
+./scripts/video/install_wan_video.sh --profile animate2
+./scripts/video/register_wan_models.sh
+```
+
+### Music-to-dance (Wan-Dancer 14B)
+
+```bash
+SID=dancer-$(uuidgen)
+curl -X PUT "http://localhost:11434/v1/media/${SID}/character" -H 'Content-Type: image/jpeg' --data-binary @character.jpg
+curl -X PUT "http://localhost:11434/v1/media/${SID}/track" -H 'Content-Type: audio/wav' --data-binary @music.wav
+JOB=$(curl -s -X POST http://localhost:11434/v1/videos \
+  -H 'Content-Type: application/json' \
+  -d "{
+    \"model\": \"wan-dancer-14b\",
+    \"prompt\": \"a dancer performing a rhythmic routine\",
+    \"options\": {
+      \"media_session\": \"${SID}\",
+      \"reference_image\": \"character\",
+      \"music\": \"track\",
+      \"max_seconds\": 60,
+      \"dance_style\": \"kpop\"
+    }
+  }")
+```
+
+Requires `./scripts/video/install_wan_video.sh --profile dancer` (Python 3.10 `venv-dancer`), **exactly 8** A800-class GPUs, and ≥512 GiB host RAM. Two torchrun stages (global then local). A single card is not this tag.
+
 ## Install (one-time, before first use)
 
 ```bash
@@ -135,8 +204,59 @@ For keyframes you need the **2.2** profile (`wan2.2-ti2v-5b`):
 ./scripts/video/register_wan_models.sh
 ```
 
-Checkpoints live under `~/.zerollama/third_party/wan/` — config-only
-manifests, not Ollama blobs.
+For character animation / replacement (`wan2.2-animate-14b`):
+
+```bash
+./scripts/video/install_wan_video.sh --profile animate
+./scripts/video/register_wan_models.sh
+```
+
+For Animate-2 (`wan2.2-animate-2-14b`; separate venv):
+
+```bash
+./scripts/video/install_wan_video.sh --profile animate2
+./scripts/video/register_wan_models.sh
+```
+
+For Wan-Dancer (`wan-dancer-14b`; separate Python 3.10 + cu124 venv):
+
+```bash
+./scripts/video/install_wan_video.sh --profile dancer
+./scripts/video/register_wan_models.sh
+```
+
+For Wan 2.2 A14B Q4 on 16 GB NVIDIA (`wan2.2-t2v-a14b` / `wan2.2-i2v-a14b`):
+
+```bash
+./scripts/video/install_wan_video.sh --profile a14b
+./scripts/video/register_wan_models.sh
+```
+
+For Wan 2.2 A14B MLX bf16 on 128 GB Apple UMA (`wan2.2-t2v-a14b-mlx`; Darwin only):
+
+```bash
+./scripts/video/install_wan_video.sh --profile a14b-mlx
+./scripts/video/register_wan_models.sh
+```
+
+For HunyuanVideo 1.5 on 16 GB NVIDIA (`hunyuanvideo-1.5-t2v` / `hunyuanvideo-1.5-i2v`):
+
+```bash
+./scripts/video/install_hunyuan_video.sh --profile 1.5
+./scripts/video/register_hunyuan_models.sh
+```
+
+For HunyuanVideo 1.5 MLX bf16 on Apple UMA (`hunyuanvideo-1.5-t2v-mlx`; Darwin only):
+
+```bash
+./scripts/video/install_hunyuan_video.sh --profile 1.5-mlx
+./scripts/video/register_hunyuan_models.sh
+```
+
+Wan checkpoints live under `~/.zerollama/third_party/wan/`; Hunyuan under
+`~/.zerollama/third_party/hunyuan/` — config-only manifests, not Ollama blobs.
+`video-cli --family wan` stays on Wan 2.1 1.3B. See
+[`docs/design/media/hunyuan-video.md`](../../docs/design/media/hunyuan-video.md).
 
 **Darwin LTX (not Wan):** `./scripts/video/install_ltx_mlx.sh` registers
 `ltxv-2b-mlx:lab` (fast, 4 steps) and `--13b-only` registers

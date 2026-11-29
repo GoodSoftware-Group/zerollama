@@ -46,6 +46,7 @@ Video currently has **two separate capability families** in zerollama:
 - Local async video jobs through the embedded GPU-job / training queue
 - Wan-style generation as the main local product path
 - Keyframe / TI2V flows via `/v1/media`
+- Wan2.2-Animate-14B (CUDA 24g+): character image + driving video via `/v1/media`
 - Defer/queue behavior integrated with the main inference-first policy
 
 ### Deep docs

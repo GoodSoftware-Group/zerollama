@@ -56,6 +56,12 @@ GET /v1/videos/:id/content (completed only; video/mp4)
 
 ```bash
 ./scripts/video/install_wan_video.sh --profile all   # or 1.3b | 2.2
+# Animate-14B / Animate-2 / Wan-Dancer / A14B are opt-in (large checkpoints; not part of --profile all):
+./scripts/video/install_wan_video.sh --profile animate
+./scripts/video/install_wan_video.sh --profile animate2   # separate venv-animate2 (cu126)
+./scripts/video/install_wan_video.sh --profile dancer     # separate venv-dancer (Python 3.10 + cu124)
+./scripts/video/install_wan_video.sh --profile a14b       # DiffSynth-Engine Q4; 16GB NVIDIA; venv-a14b
+./scripts/video/install_wan_video.sh --profile a14b-mlx   # MLX bf16; 128GB Apple UMA; Darwin only
 ./scripts/video/register_wan_models.sh
 ```
 
@@ -187,17 +193,22 @@ zerollama run wan2.1-t2v:1.3b "A cat on a stage"
 
 **Why no “find latest mp4 in repo” fallback:** A scan could return a **stale** file from an earlier run. We require `--save_file` output at the expected path.
 
-## Presets (16g)
+## Presets
 
-Manifests: `modelfiles/wan2.1-t2v/config.json`, `modelfiles/wan2.2-ti2v-5b/config.json`, Darwin C `modelfiles/wan2.1-t2v-c/config.json`.
+Manifests: `modelfiles/wan2.1-t2v/config.json`, `modelfiles/wan2.2-ti2v-5b/config.json`, `modelfiles/wan2.2-animate-14b/config.json`, `modelfiles/wan2.2-animate-2-14b/config.json`, `modelfiles/wan-dancer-14b/config.json`, Darwin C `modelfiles/wan2.1-t2v-c/config.json`.
 
 | Profile | Notes |
 |---------|--------|
 | **wan2.1-t2v-1.3b** | ~49 frames default on 16g; manifest sets `offload_model` + `t5_cpu` (T5-XXL does not fit on GPU with DiT on 16GB). |
 | **wan2.2-ti2v-5b** | Up to **81** frames on 16g (cap); manifest enables `offload_model`, `t5_cpu`; Go sets `WAN_CONVERT_MODEL_DTYPE` because upstream README recommends it for consumer GPUs. Go also defaults **`WAN_MMGP=1`** + profile **5** so DiT is budget-paged (stock `offload_model` alone still full-loads ~10 GiB). |
-| **wan2.1-t2v-c:lab** | Same 1.3B weights, **video-cli `--family wan`**. Register with `./scripts/video/register_wan_models.sh`. Darwin serve sets `UMA_WAN_LOCAL=1` unless `UMA_SOCK` is set. See [video-c.md](video-c.md). |
+| **wan2.2-animate-14b** | Character animation / replacement on **CUDA 24g+**. Inputs: `options.reference_image` (image) + `options.driving_video` (video). Default `max_seconds=5` (cap 15). DiT stays fully on GPU; mmgp is not used. Darwin returns **400**. See [media-uploads.md](media-uploads.md). |
+| **wan2.2-animate-2-14b** | [Wan-Animate-2](https://github.com/Wan-Video/Wan-Animate-2) demo: DiT consumes the driving video directly (no pose/SAM). Same media refs; **prompt is the appearance caption**. Published recipe **8×A800 @720p** / **2×A800 @480p**. Refuse &lt;2 GPUs or area &gt;832×480 with &lt;8 GPUs (**400**); largest GPU under ~80 GiB (**503**). Host: ≥64 GiB installed, ≥40 GiB free. Separate `venv-animate2` (torch 2.7.1+cu126). Does **not** run on 16 GB. Darwin **400**. |
+| **wan-dancer-14b** | [Wan-Dancer](https://github.com/Wan-Video/Wan-Dancer) music-to-dance (not Animate). Inputs: `options.reference_image` (image) + `options.music` (audio). Two `torchrun` stages (global 48 steps → local 24). Published machine **8×A800 80GB**; exact 8 GPUs (**400** if not); smallest GPU under ~80 GiB (**503**). Host: ≥512 GiB installed / ≥448 GiB free (8 ranks each copy ~48 GiB onto CPU). Canvas 720×1280. Optional `dance_style` (`kpop`/`chinese`/`street`/`tap`/`latin`). Separate `venv-dancer` (Python 3.10 + cu124 + flash_attn). A single card is not this tag. Darwin **400**. |
+| **wan2.2-t2v-a14b** / **wan2.2-i2v-a14b** | Wan 2.2 A14B MoE on a **16 GB NVIDIA** card via **DiffSynth-Engine 0.7.0** Q4 GGUF (`cpu_offload`, `parallelism=1`, `AttnImpl.SDPA`). Canvas **480×832** (max area; **720p refused**), 81 frames. QuantStack `*-Q4_K_M.gguf` experts under `high_noise_model/` / `low_noise_model/` (path substrings required), city96 Q4 UMT5, Wan2.1 VAE. Host ≥40 GiB / free ≥28 GiB; GPU under ~14 GiB → **503**. I2V uses `options.reference_image` (or one keyframe); no CLIP download. Separate `venv-a14b`. Darwin **400** (use the MLX tag). Does **not** use `video-cli --family wan` or `generate.py`. |
+| **wan2.2-t2v-a14b-mlx** | Same A14B family on a **128 GB Apple UMA** Mac: PocketAI MLX **bf16** pack + `pocketai-wan-video`. Canvas **832×480** (same max area; explicit size is not rewritten), 81 frames. Unified memory ≥96 GiB installed / ≥48 GiB free (**503** otherwise). Separate `venv-a14b-mlx`. Linux **400**. T2V only; I2V stays on the NVIDIA tags. Exclusive GPU hold is 5 h so it covers the 4 h job timeout. |
+| **wan2.1-t2v-c:lab** | Same 1.3B weights, **video-cli `--family wan`**. Register with `./scripts/video/register_wan_models.sh`. Darwin serve sets `UMA_WAN_LOCAL=1` unless `UMA_SOCK` is set. See [video-c.md](video-c.md). The in-tree UMA video path remains Wan **2.1 1.3B**; do not send A14B through `video-cli --family wan`. |
 
-`backend_paths`: `wan_repo`, `wan_ckpt_dir`, `wan_venv` (default `~/.zerollama/third_party/wan/venv`).
+`backend_paths`: `wan_repo`, `wan_ckpt_dir`, `wan_venv` (default `~/.zerollama/third_party/wan/venv`). Animate-2 uses `wan_animate2_repo`, `wan_animate2_ckpt`, `wan_animate2_venv`. Dancer uses `wan_dancer_repo`, `wan_dancer_ckpt`, `wan_dancer_venv`. A14B CUDA uses `wan_a14b_ckpt`, `wan_a14b_venv`, `wan_a14b_t5`, `wan_a14b_vae`. A14B MLX uses `wan_a14b_mlx_dir`, `wan_a14b_mlx_venv`.
 
 **`vae_tiling` in manifest:** Documented for operators; upstream `generate.py` has no `--vae_tiling` flag—VRAM tuning for 2.2 uses `--offload_model`, `--t5_cpu`, `--convert_model_dtype` instead.
 

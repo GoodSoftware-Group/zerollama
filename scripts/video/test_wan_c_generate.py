@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -90,6 +91,16 @@ class TestWanCGenerate(unittest.TestCase):
         self.assertIsNotNone(cmd)
         self.assertNotIn("--generate", cmd)
         self.assertEqual(cmd[cmd.index("--width") + 1], "64")
+
+    def test_artifact_requires_a_real_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            missing = str(Path(td) / "out.mp4")
+            self.assertFalse(mod.artifact_ok(missing))
+            tiny = Path(td) / "tiny.mp4"
+            tiny.write_bytes(b"x")
+            self.assertFalse(mod.artifact_ok(str(tiny)))
+            tiny.write_bytes(b"x" * 2048)
+            self.assertTrue(mod.artifact_ok(str(tiny)))
 
 
 if __name__ == "__main__":

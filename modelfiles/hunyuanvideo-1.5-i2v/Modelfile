@@ -1,0 +1,5 @@
+# Config-only HunyuanVideo 1.5 I2V 480p CFG-distilled (16GB NVIDIA).
+# Register: ../../scripts/video/register_hunyuan_models.sh
+# Install: ../../scripts/video/install_hunyuan_video.sh --profile 1.5
+# Needs gated FLUX.1-Redux SigLIP under ckpts/vision_encoder/siglip.
+# Media: options.reference_image (still) + prompt.

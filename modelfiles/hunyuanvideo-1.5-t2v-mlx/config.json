@@ -1,0 +1,22 @@
+{
+  "capabilities": ["video_gen"],
+  "modality_backends": { "video_generation": "hunyuan" },
+  "video_generation": {
+    "runner": "hunyuan15-mlx",
+    "profile": "hunyuanvideo-1.5-t2v-mlx",
+    "vram_tier": "uma",
+    "size": "832x480",
+    "frames": 81,
+    "steps": 10,
+    "precision": "bf16",
+    "quant": "none",
+    "timeout_sec": 14400
+  },
+  "backend_paths": {
+    "hunyuan15_mlx_dir": "~/.zerollama/third_party/hunyuan/HunyuanVideo-1.5-MLX",
+    "hunyuan15_mlx_venv": "~/.zerollama/third_party/hunyuan/venv-hunyuan15-mlx"
+  },
+  "architecture": "arm64",
+  "os": "darwin",
+  "rootfs": { "type": "layers", "diff_ids": [] }
+}

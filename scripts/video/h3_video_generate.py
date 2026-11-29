@@ -40,8 +40,9 @@ def require(name: str) -> str:
 
 
 def is_pruned(model_type: str) -> bool:
-    t = (model_type or "").lower()
-    return "pruned" in t
+    t = (model_type or "").lower().replace("-", "_")
+    # "pruned" is a suffix. "unpruned" must not select the rank-8 DiT.
+    return t == "minimax_h3_fl2va_pruned" or t.endswith("_pruned")
 
 
 def dit_name(model_type: str) -> str:
@@ -204,7 +205,7 @@ def run_generate(repo: Path, ckpt: Path, settings: dict, output: Path) -> int:
     progress(94.0, "copying artifact")
     output.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, output)
-    if not output.is_file() or output.stat().st_size < 1:
+    if not output.is_file() or output.stat().st_size < 1024:
         eprint(f"failed to write {output}")
         return 1
     progress(100.0, "done")
