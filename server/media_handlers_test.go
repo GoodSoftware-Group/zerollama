@@ -124,7 +124,7 @@ func TestBuildWanVideoPayloadKeyframes(t *testing.T) {
 	cfg.BackendPaths["wan_venv"] = filepath.Dir(venvBin)
 
 	submittedAt := time.Date(2026, 5, 27, 12, 0, 0, 0, time.UTC)
-	payload, err := buildWanVideoPayload(cfg, *cfg.VideoGeneration, "wan2.2-ti2v-5b", "motion", nil, submittedAt, kfDir)
+	payload, err := buildWanVideoPayload(cfg, *cfg.VideoGeneration, "wan2.2-ti2v-5b", "motion", nil, submittedAt, kfDir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

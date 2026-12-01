@@ -70,6 +70,7 @@ type Kind string
 const (
 	KindImage Kind = "image"
 	KindVideo Kind = "video"
+	KindAudio Kind = "audio"
 	KindOther Kind = "other"
 )
 
@@ -215,8 +216,8 @@ func (s *Store) Put(session, label, contentType string, r io.Reader) (PutResult,
 	if kind == KindImage && n > MaxImageBytes {
 		return PutResult{}, fmt.Errorf("%w: images limited to %d bytes (got %d); use /v1/media for video clips up to %d", ErrTooLarge, MaxImageBytes, n, MaxVideoBytes)
 	}
-	if kind != KindImage && kind != KindVideo && n > MaxImageBytes {
-		// Unknown/other: keep the tighter image budget.
+	if kind != KindImage && kind != KindVideo && kind != KindAudio && n > MaxImageBytes {
+		// Unknown/other: keep the tighter image budget. Audio uses the video cap (256 MiB).
 		return PutResult{}, fmt.Errorf("%w: object limited to %d bytes for kind %q", ErrTooLarge, MaxImageBytes, kind)
 	}
 
@@ -263,19 +264,33 @@ func (s *Store) Put(session, label, contentType string, r io.Reader) (PutResult,
 
 func classifyMedia(path, headerCT string) (Kind, string) {
 	ct := strings.TrimSpace(strings.Split(headerCT, ";")[0])
+	generic := ct == "" || ct == "application/octet-stream"
+	// An explicit audio type wins over the MPEG-4 sniff (m4a is often video/mp4).
+	if strings.HasPrefix(ct, "audio/") {
+		return KindAudio, ct
+	}
 	f, err := os.Open(path)
 	if err == nil {
 		defer f.Close()
 		buf := make([]byte, 512)
 		n, _ := f.Read(buf)
 		if n > 0 {
-			detected := http.DetectContentType(buf[:n])
-			if ct == "" || ct == "application/octet-stream" {
+			head := buf[:n]
+			detected := http.DetectContentType(head)
+			// ftyp major brand M4A, only when the client did not declare a type.
+			// A declared video/mp4 stays video (almost every mp4 lists an audio brand).
+			if generic && looksLikeM4A(head) {
+				return KindAudio, "audio/mp4"
+			}
+			if generic {
 				ct = detected
 			}
 			// Prefer sniff for kind when header is generic.
 			if strings.HasPrefix(detected, "image/") {
 				return KindImage, preferCT(ct, detected)
+			}
+			if strings.HasPrefix(detected, "audio/") {
+				return KindAudio, preferCT(ct, detected)
 			}
 			if strings.HasPrefix(detected, "video/") {
 				return KindVideo, preferCT(ct, detected)
@@ -285,12 +300,28 @@ func classifyMedia(path, headerCT string) (Kind, string) {
 	switch {
 	case strings.HasPrefix(ct, "image/"):
 		return KindImage, ct
+	case strings.HasPrefix(ct, "audio/"):
+		return KindAudio, ct
 	case strings.HasPrefix(ct, "video/"):
 		return KindVideo, ct
 	case ct == "":
 		return KindOther, "application/octet-stream"
 	default:
 		return KindOther, ct
+	}
+}
+
+// looksLikeM4A reports an ISO BMFF file whose ftyp major brand is audio.
+// http.DetectContentType reports both M4A and video mp4 as video/mp4.
+func looksLikeM4A(buf []byte) bool {
+	if len(buf) < 12 || string(buf[4:8]) != "ftyp" {
+		return false
+	}
+	switch string(buf[8:12]) {
+	case "M4A ", "M4B ", "M4P ":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -677,4 +708,73 @@ func ParseKeyframeRefs(opts map[string]any) (session string, labels []string, er
 		}
 	}
 	return session, out, nil
+}
+
+// parseLabeledRefs resolves media_session plus one or more option keys.
+// A value may be a bare label or "session/label", same rules as keyframes.
+func parseLabeledRefs(opts map[string]any, keys ...string) (session string, labels []string, err error) {
+	if len(keys) == 0 {
+		return "", nil, fmt.Errorf("no media labels requested")
+	}
+	session = optionString(opts, "media_session")
+	labels = make([]string, 0, len(keys))
+	for _, key := range keys {
+		ref := optionString(opts, key)
+		if ref == "" {
+			return "", nil, fmt.Errorf("options.%s is required", key)
+		}
+		if strings.Contains(ref, "/") {
+			parts := strings.SplitN(ref, "/", 2)
+			if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+				return "", nil, fmt.Errorf("invalid %s ref %q", key, ref)
+			}
+			if session == "" {
+				session = parts[0]
+			} else if session != parts[0] {
+				return "", nil, fmt.Errorf("%s spans a different media session", key)
+			}
+			labels = append(labels, parts[1])
+			continue
+		}
+		labels = append(labels, ref)
+	}
+	if session == "" {
+		return "", nil, fmt.Errorf("options.media_session is required when %s is a bare label", keys[0])
+	}
+	if err := ValidateSession(session); err != nil {
+		return "", nil, err
+	}
+	for _, l := range labels {
+		if err := ValidateLabel(l); err != nil {
+			return "", nil, fmt.Errorf("invalid media label %q", l)
+		}
+	}
+	return session, labels, nil
+}
+
+// ParseA14BImageRef resolves options.reference_image for Wan A14B I2V and HunyuanVideo 1.5 I2V.
+func ParseA14BImageRef(opts map[string]any) (session, label string, err error) {
+	session, labels, err := parseLabeledRefs(opts, "reference_image")
+	if err != nil {
+		return "", "", err
+	}
+	return session, labels[0], nil
+}
+
+// ParseAnimateMediaRefs resolves reference_image + driving_video for Wan Animate.
+func ParseAnimateMediaRefs(opts map[string]any) (session, referLabel, drivingLabel string, err error) {
+	session, labels, err := parseLabeledRefs(opts, "reference_image", "driving_video")
+	if err != nil {
+		return "", "", "", err
+	}
+	return session, labels[0], labels[1], nil
+}
+
+// ParseDancerMediaRefs resolves reference_image + music for Wan-Dancer.
+func ParseDancerMediaRefs(opts map[string]any) (session, referLabel, musicLabel string, err error) {
+	session, labels, err := parseLabeledRefs(opts, "reference_image", "music")
+	if err != nil {
+		return "", "", "", err
+	}
+	return session, labels[0], labels[1], nil
 }

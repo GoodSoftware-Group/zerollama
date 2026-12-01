@@ -86,6 +86,54 @@ func TestCASEvictedReportsMissing(t *testing.T) {
 	}
 }
 
+func TestParseVideoMediaRefs(t *testing.T) {
+	session, label, err := ParseA14BImageRef(map[string]any{"reference_image": "sess/still"})
+	if err != nil || session != "sess" || label != "still" {
+		t.Fatalf("a14b composite: %q %q err=%v", session, label, err)
+	}
+	session, refer, driving, err := ParseAnimateMediaRefs(map[string]any{
+		"media_session":   "anim-1",
+		"reference_image": "character",
+		"driving_video":   "motion",
+	})
+	if err != nil || session != "anim-1" || refer != "character" || driving != "motion" {
+		t.Fatalf("animate: %q %q %q err=%v", session, refer, driving, err)
+	}
+	session, refer, music, err := ParseDancerMediaRefs(map[string]any{
+		"media_session":   "dance-1",
+		"reference_image": "character",
+		"music":           "track",
+	})
+	if err != nil || session != "dance-1" || refer != "character" || music != "track" {
+		t.Fatalf("dancer: %q %q %q err=%v", session, refer, music, err)
+	}
+	if _, _, err := ParseA14BImageRef(map[string]any{"reference_image": "still"}); err == nil {
+		t.Fatal("bare reference_image without media_session should fail")
+	}
+}
+
+func TestClassifyM4AAndAudioHeader(t *testing.T) {
+	dir := t.TempDir()
+	m4a := filepath.Join(dir, "a.m4a")
+	// size(4) + ftyp + major brand M4A
+	payload := append([]byte{0, 0, 0, 24, 'f', 't', 'y', 'p', 'M', '4', 'A', ' '}, make([]byte, 12)...)
+	if err := os.WriteFile(m4a, payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	kind, ct := classifyMedia(m4a, "")
+	if kind != KindAudio || ct != "audio/mp4" {
+		t.Fatalf("m4a sniff: %q %q", kind, ct)
+	}
+	kind, ct = classifyMedia(m4a, "video/mp4")
+	if kind != KindVideo {
+		t.Fatalf("declared video/mp4 must stay video, got %q %q", kind, ct)
+	}
+	kind, ct = classifyMedia(m4a, "audio/mp4")
+	if kind != KindAudio || ct != "audio/mp4" {
+		t.Fatalf("audio header: %q %q", kind, ct)
+	}
+}
+
 func TestParseKeyframeRefs(t *testing.T) {
 	session, labels, err := ParseKeyframeRefs(map[string]any{
 		"media_session": "anim-1",
