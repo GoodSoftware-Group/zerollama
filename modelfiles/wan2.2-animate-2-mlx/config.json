@@ -1,0 +1,21 @@
+{
+  "capabilities": ["video_gen"],
+  "modality_backends": { "video_generation": "wan" },
+  "video_generation": {
+    "runner": "wan-cli",
+    "profile": "wan2.2-animate-2-mlx",
+    "vram_tier": "uma",
+    "frames": 37,
+    "steps": 10,
+    "precision": "q4",
+    "quant": "mlx4",
+    "timeout_sec": 7200
+  },
+  "backend_paths": {
+    "wan_animate2_mlx_dir": "~/.zerollama/third_party/wan/animate2-mlx",
+    "wan_animate2_mlx_venv": "~/.zerollama/third_party/wan/spielberg/.venv"
+  },
+  "architecture": "arm64",
+  "os": "darwin",
+  "rootfs": { "type": "layers", "diff_ids": [] }
+}

@@ -9,7 +9,7 @@ Subject: [PATCH] ollama: multi-GPU MoE equal full-layer split (fix gemma4
  1 file changed, 50 insertions(+)
 
 diff --git a/common/fit.cpp b/common/fit.cpp
-index 7ab89cc..c796e7d 100644
+index 7ab89cc09..c796e7d8a 100644
 --- a/common/fit.cpp
 +++ b/common/fit.cpp
 @@ -833,6 +833,56 @@ static void common_params_fit_impl(

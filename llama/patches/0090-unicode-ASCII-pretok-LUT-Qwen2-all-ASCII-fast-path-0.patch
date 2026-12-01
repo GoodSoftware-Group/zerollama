@@ -11,18 +11,18 @@ the all-ASCII path for A/B. See docs/faster-bpe-tokenize.md (M15d / 0110).
  1 file changed, 188 insertions(+), 4 deletions(-)
 
 diff --git a/src/unicode.cpp b/src/unicode.cpp
-index f933eb4..0150d99 100644
+index 88a0e3f5b..ecb6151ff 100644
 --- a/src/unicode.cpp
 +++ b/src/unicode.cpp
-@@ -4,6 +4,7 @@
- #include <algorithm>
+@@ -5,6 +5,7 @@
+ #include <array>
  #include <cassert>
  #include <cstddef>
 +#include <cstdlib>
  #include <cstdint>
  #include <map>
  #include <regex>
-@@ -297,6 +298,180 @@ static inline size_t unicode_consume_digits(const std::vector<uint32_t> & cpts,
+@@ -291,6 +292,180 @@ static inline size_t unicode_consume_digits(const std::vector<uint32_t> & cpts,
      return pos;
  }
  
@@ -203,7 +203,7 @@ index f933eb4..0150d99 100644
  // GPT2 system regex:  's|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+
  static std::vector<size_t> unicode_regex_split_custom_gpt2(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
      std::vector<size_t> bpe_offsets; // store the offset of each word
-@@ -315,7 +490,7 @@ static std::vector<size_t> unicode_regex_split_custom_gpt2(const std::vector<uin
+@@ -309,7 +484,7 @@ static std::vector<size_t> unicode_regex_split_custom_gpt2(const std::vector<uin
          };
  
          auto _get_flags = [&] (const size_t pos) -> unicode_cpt_flags {
@@ -212,7 +212,7 @@ index f933eb4..0150d99 100644
          };
  
          size_t _prev_end = offset_ini;
-@@ -427,7 +602,7 @@ static std::vector<size_t> unicode_regex_split_custom_llama3(const std::vector<u
+@@ -421,7 +596,7 @@ static std::vector<size_t> unicode_regex_split_custom_llama3(const std::vector<u
          };
  
          auto _get_flags = [&] (const size_t pos) -> unicode_cpt_flags {
@@ -221,7 +221,7 @@ index f933eb4..0150d99 100644
          };
  
          size_t _prev_end = offset_ini;
-@@ -699,10 +874,13 @@ static std::vector<size_t> unicode_regex_split_custom_k2_horizon(const std::stri
+@@ -693,10 +868,13 @@ static std::vector<size_t> unicode_regex_split_custom_k2_horizon(const std::stri
      return bpe_offsets;
  }
  
@@ -236,7 +236,7 @@ index f933eb4..0150d99 100644
  
      size_t start = 0;
      for (auto offset : offsets) {
-@@ -711,13 +889,19 @@ static std::vector<size_t> unicode_regex_split_custom_qwen2(const std::vector<ui
+@@ -705,13 +883,19 @@ static std::vector<size_t> unicode_regex_split_custom_qwen2(const std::vector<ui
          assert(offset_end <= cpts.size());
          start = offset_end;
  

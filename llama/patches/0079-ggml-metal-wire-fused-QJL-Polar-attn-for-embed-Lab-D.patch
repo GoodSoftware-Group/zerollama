@@ -19,7 +19,7 @@ Subject: [PATCH] ggml-metal: wire fused QJL+Polar attn for embed (Lab D1b)
  create mode 100644 ggml/src/ggml-metal/ggml-metal-ops.h.rej
 
 diff --git a/ggml/src/ggml-metal/eliza-shipped/fused_attn_qjl_polar.metal b/ggml/src/ggml-metal/eliza-shipped/fused_attn_qjl_polar.metal
-index e8ce17b..1ad5282 100644
+index e8ce17b45..1ad528242 100644
 --- a/ggml/src/ggml-metal/eliza-shipped/fused_attn_qjl_polar.metal
 +++ b/ggml/src/ggml-metal/eliza-shipped/fused_attn_qjl_polar.metal
 @@ -41,9 +41,11 @@ using namespace metal;
@@ -55,7 +55,7 @@ index e8ce17b..1ad5282 100644
  
  // Decode one block_q4_polar -> 128 real head-dim V values via v_buf, FMA into
 diff --git a/ggml/src/ggml-metal/eliza-shipped/qjl_set_rows.metal b/ggml/src/ggml-metal/eliza-shipped/qjl_set_rows.metal
-index a637839..32686ab 100644
+index a637839ca..32686ab3d 100644
 --- a/ggml/src/ggml-metal/eliza-shipped/qjl_set_rows.metal
 +++ b/ggml/src/ggml-metal/eliza-shipped/qjl_set_rows.metal
 @@ -4206,3 +4206,29 @@ template [[host_name("kernel_set_rows_f32_i64_qjl1_256")]] kernel void kernel_se
@@ -89,10 +89,10 @@ index a637839..32686ab 100644
 +    out[(ulong(qp) * ulong(n_heads) + ulong(hq)) * ulong(proj_dim) + ulong(j)] = acc;
 +}
 diff --git a/ggml/src/ggml-metal/ggml-metal-device.cpp b/ggml/src/ggml-metal/ggml-metal-device.cpp
-index cd9e078..bc34106 100644
+index c3d4f8ef5..d5089790f 100644
 --- a/ggml/src/ggml-metal/ggml-metal-device.cpp
 +++ b/ggml/src/ggml-metal/ggml-metal-device.cpp
-@@ -742,6 +742,27 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_rwkv(ggml_metal_
+@@ -753,6 +753,27 @@ ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_rwkv(ggml_metal_
      return res;
  }
  
@@ -121,10 +121,10 @@ index cd9e078..bc34106 100644
      char base[256];
      char name[256];
 diff --git a/ggml/src/ggml-metal/ggml-metal-device.h b/ggml/src/ggml-metal/ggml-metal-device.h
-index 1ab0138..8e38717 100644
+index 587602b1d..9c6ab092a 100644
 --- a/ggml/src/ggml-metal/ggml-metal-device.h
 +++ b/ggml/src/ggml-metal/ggml-metal-device.h
-@@ -138,6 +138,8 @@ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_ssm_conv_
+@@ -139,6 +139,8 @@ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_ssm_conv_
  struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_ssm_scan          (ggml_metal_library_t lib, const struct ggml_tensor * op, bool tail);
  struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_ssm_scan_ssd_mma  (ggml_metal_library_t lib, const struct ggml_tensor * op);
  struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_rwkv              (ggml_metal_library_t lib, const struct ggml_tensor * op);
@@ -134,10 +134,10 @@ index 1ab0138..8e38717 100644
  struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_solve_tri         (ggml_metal_library_t lib, const struct ggml_tensor * op);
  struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_mul_mv_ext        (ggml_metal_library_t lib, const struct ggml_tensor * op, int nsg, int nxpsg, int r1ptg);
 diff --git a/ggml/src/ggml-metal/ggml-metal-device.m b/ggml/src/ggml-metal/ggml-metal-device.m
-index b1e8a55..ae5f2e0 100644
+index ba4c22b91..cc6084516 100644
 --- a/ggml/src/ggml-metal/ggml-metal-device.m
 +++ b/ggml/src/ggml-metal/ggml-metal-device.m
-@@ -2062,6 +2062,33 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
+@@ -2072,6 +2072,33 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
          case GGML_OP_RWKV_WKV6:
          case GGML_OP_RWKV_WKV7:
              return true;
@@ -172,10 +172,10 @@ index b1e8a55..ae5f2e0 100644
              return has_simdgroup_reduction && op->src[2]->ne[0] % 32 == 0;
          case GGML_OP_SOLVE_TRI:
 diff --git a/ggml/src/ggml-metal/ggml-metal-impl.h b/ggml/src/ggml-metal/ggml-metal-impl.h
-index aad014d..474a0d9 100644
+index a8de8f7f6..d0df6061e 100644
 --- a/ggml/src/ggml-metal/ggml-metal-impl.h
 +++ b/ggml/src/ggml-metal/ggml-metal-impl.h
-@@ -1094,6 +1094,22 @@ typedef struct {
+@@ -1121,6 +1121,22 @@ typedef struct {
      uint64_t nb3;
  } ggml_metal_kargs_set_rows;
  
@@ -199,10 +199,10 @@ index aad014d..474a0d9 100644
      int32_t  ne00;
      int32_t  ne01;
 diff --git a/ggml/src/ggml-metal/ggml-metal-ops.cpp b/ggml/src/ggml-metal/ggml-metal-ops.cpp
-index d32a4d5..8d8535b 100644
+index 7ae5d7bca..8c523d1d4 100644
 --- a/ggml/src/ggml-metal/ggml-metal-ops.cpp
 +++ b/ggml/src/ggml-metal/ggml-metal-ops.cpp
-@@ -486,6 +486,10 @@ static int ggml_metal_op_encode_impl(ggml_metal_op_t ctx, int idx) {
+@@ -493,6 +493,10 @@ static int ggml_metal_op_encode_impl(ggml_metal_op_t ctx, int idx) {
              {
                  n_fuse = ggml_metal_op_flash_attn_ext(ctx, idx);
              } break;
@@ -213,7 +213,7 @@ index d32a4d5..8d8535b 100644
          case GGML_OP_SET:
              {
                  n_fuse = ggml_metal_op_set(ctx, idx);
-@@ -3600,6 +3604,141 @@ size_t ggml_metal_op_flash_attn_ext_extra_rows(const ggml_tensor * op) {
+@@ -3680,6 +3684,141 @@ size_t ggml_metal_op_flash_attn_ext_extra_rows(const ggml_tensor * op) {
      return k_size + v_size;
  }
  
@@ -356,11 +356,11 @@ index d32a4d5..8d8535b 100644
      ggml_tensor * op = ctx->node(idx);
  
 diff --git a/ggml/src/ggml-metal/ggml-metal-ops.h b/ggml/src/ggml-metal/ggml-metal-ops.h
-index 7dae178..6743657 100644
+index a775e88ec..4596c34a1 100644
 --- a/ggml/src/ggml-metal/ggml-metal-ops.h
 +++ b/ggml/src/ggml-metal/ggml-metal-ops.h
-@@ -80,6 +80,7 @@ int ggml_metal_op_mul_mat           (ggml_metal_op_t ctx, int idx);
- int ggml_metal_op_mul_mat_id        (ggml_metal_op_t ctx, int idx);
+@@ -86,6 +86,7 @@ int ggml_metal_op_mul_mat_id        (ggml_metal_op_t ctx, int idx);
+ int ggml_metal_op_mul_mat_scale     (ggml_metal_op_t ctx, int idx);
  int ggml_metal_op_add_id            (ggml_metal_op_t ctx, int idx);
  int ggml_metal_op_flash_attn_ext    (ggml_metal_op_t ctx, int idx);
 +int ggml_metal_op_fused_attn_qjl_tbq(ggml_metal_op_t ctx, int idx);
@@ -369,7 +369,7 @@ index 7dae178..6743657 100644
  int ggml_metal_op_l2_norm           (ggml_metal_op_t ctx, int idx);
 diff --git a/ggml/src/ggml-metal/ggml-metal-ops.h.rej b/ggml/src/ggml-metal/ggml-metal-ops.h.rej
 new file mode 100644
-index 0000000..cc55f6e
+index 000000000..cc55f6e96
 --- /dev/null
 +++ b/ggml/src/ggml-metal/ggml-metal-ops.h.rej
 @@ -0,0 +1,10 @@
@@ -384,7 +384,7 @@ index 0000000..cc55f6e
 + int ggml_metal_op_repeat            (ggml_metal_op_t ctx, int idx);
 + int ggml_metal_op_acc               (ggml_metal_op_t ctx, int idx);
 diff --git a/ggml/src/ggml-metal/ggml-metal.cpp b/ggml/src/ggml-metal/ggml-metal.cpp
-index 03e3cdf..79fe0e6 100644
+index 6ae90a71c..1fa5514d5 100644
 --- a/ggml/src/ggml-metal/ggml-metal.cpp
 +++ b/ggml/src/ggml-metal/ggml-metal.cpp
 @@ -302,6 +302,10 @@ static size_t ggml_backend_metal_buffer_type_get_alloc_size(ggml_backend_buffer_
@@ -399,7 +399,7 @@ index 03e3cdf..79fe0e6 100644
          case GGML_OP_ARGSORT:
              {
 diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
-index 9839944..b98cdd0 100644
+index 78968231d..1465d2335 100644
 --- a/src/llama-kv-cache.h
 +++ b/src/llama-kv-cache.h
 @@ -260,8 +260,6 @@ public:
@@ -409,5 +409,5 @@ index 9839944..b98cdd0 100644
 -    // Dual Chunk Attention stage mask: dca_stage 0=intra, 1=succ, 2=inter
 -    void set_input_kq_mask_dca(ggml_tensor * dst, const llama_ubatch * ubatch, int dca_stage) const;
      void set_input_pos_bucket(ggml_tensor * dst, const llama_ubatch * ubatch) const;
-     void set_input_relative_pos(ggml_tensor * dst, const llama_ubatch * ubatch, uint32_t extent) const;
  
+     // pools of kpool consecutive tokens of a sequence, in the order of their positions, for a pooled indexer (hy_v4_flash)

@@ -8,14 +8,14 @@ Skip text_collapsed when custom pretok matches; ASCII letter/digit consume
 (T01); materialize valid UTF-8 pretoks via original byte spans. Identity-safe.
 See docs/faster-bpe-tokenize.md (M15d / 0109).
 ---
- src/unicode.cpp | 163 ++++++++++++++++++++++++++++++++++++------------
- 1 file changed, 122 insertions(+), 41 deletions(-)
+ src/unicode.cpp | 161 ++++++++++++++++++++++++++++++++++++------------
+ 1 file changed, 121 insertions(+), 40 deletions(-)
 
 diff --git a/src/unicode.cpp b/src/unicode.cpp
-index cfa2383..f933eb4 100644
+index eb7e56c93..88a0e3f5b 100644
 --- a/src/unicode.cpp
 +++ b/src/unicode.cpp
-@@ -237,6 +237,66 @@ static std::vector<std::string> unicode_byte_encoding_process(const std::vector<
+@@ -231,6 +231,66 @@ static std::vector<std::string> unicode_byte_encoding_process(const std::vector<
      return bpe_encoded_words;
  }
  
@@ -82,7 +82,7 @@ index cfa2383..f933eb4 100644
  // GPT2 system regex:  's|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+
  static std::vector<size_t> unicode_regex_split_custom_gpt2(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
      std::vector<size_t> bpe_offsets; // store the offset of each word
-@@ -301,18 +361,14 @@ static std::vector<size_t> unicode_regex_split_custom_gpt2(const std::vector<uin
+@@ -295,18 +355,14 @@ static std::vector<size_t> unicode_regex_split_custom_gpt2(const std::vector<uin
              // regex: <space>?\p{L}+
              if (flags2.is_letter) {
                  pos += (cpt == ' ');
@@ -103,7 +103,7 @@ index cfa2383..f933eb4 100644
                  _add_token(pos);
                  continue;
              }
-@@ -417,9 +473,7 @@ static std::vector<size_t> unicode_regex_split_custom_llama3(const std::vector<u
+@@ -411,9 +467,7 @@ static std::vector<size_t> unicode_regex_split_custom_llama3(const std::vector<u
              if (!(cpt == '\r' || cpt == '\n' || flags.is_number)) {
                  if (flags.is_letter || _get_flags(pos+1).is_letter) {  // one or more letters
                      pos++;
@@ -114,7 +114,7 @@ index cfa2383..f933eb4 100644
                      _add_token(pos);
                      continue;
                  }
-@@ -428,7 +482,13 @@ static std::vector<size_t> unicode_regex_split_custom_llama3(const std::vector<u
+@@ -422,7 +476,13 @@ static std::vector<size_t> unicode_regex_split_custom_llama3(const std::vector<u
              // regex: \p{N}{1,3}
              if (flags.is_number) {
                  size_t ini = pos;
@@ -129,7 +129,7 @@ index cfa2383..f933eb4 100644
                      if (++pos - ini >= 3 ) {
                          _add_token(pos);
                          ini = pos;
-@@ -703,9 +763,7 @@ static std::vector<size_t> unicode_regex_split_custom_qwen2(const std::vector<ui
+@@ -697,9 +757,7 @@ static std::vector<size_t> unicode_regex_split_custom_qwen2(const std::vector<ui
              if (!(cpt == '\r' || cpt == '\n' || flags.is_number)) {
                  if (flags.is_letter || _get_flags(pos+1).is_letter) {  // one or more letters
                      pos++;
@@ -140,7 +140,7 @@ index cfa2383..f933eb4 100644
                      _add_token(pos);
                      continue;
                  }
-@@ -831,9 +889,7 @@ static std::vector<size_t> unicode_regex_split_custom_qwen35(const std::vector<u
+@@ -825,9 +883,7 @@ static std::vector<size_t> unicode_regex_split_custom_qwen35(const std::vector<u
              if (!(cpt == '\r' || cpt == '\n' || flags.is_number)) {
                  if (flags.is_letter || flags.is_accent_mark || _get_flags(pos + 1).is_accent_mark || _get_flags(pos+1).is_letter) {
                      pos++;
@@ -151,7 +151,7 @@ index cfa2383..f933eb4 100644
                      _add_token(pos);
                      continue;
                  }
-@@ -1512,27 +1568,41 @@ std::vector<std::string> unicode_regex_split(const std::string & text, const std
+@@ -1673,27 +1729,41 @@ std::vector<std::string> unicode_regex_split(const std::string & text, const std
          { unicode_cpt_flags::SYMBOL,      "\\\x24\\\x2B\x3C-\x3E\x5E\x60\\\x7C\\\x7E" }, // $+<=>^`|~
      };
  
@@ -209,7 +209,7 @@ index cfa2383..f933eb4 100644
          for (size_t i = 0; i < cpts.size(); ++i) {
              // keep single-byte codepoints as is
              if (cpts[i] < 128) {
-@@ -1552,7 +1622,8 @@ std::vector<std::string> unicode_regex_split(const std::string & text, const std
+@@ -1713,7 +1783,8 @@ std::vector<std::string> unicode_regex_split(const std::string & text, const std
                  text_collapsed[i] = (char) 0xD0; // fallback
              }
          }
@@ -219,7 +219,7 @@ index cfa2383..f933eb4 100644
  
      std::vector<size_t> bpe_offsets = { cpts.size() };
  
-@@ -1579,6 +1650,7 @@ std::vector<std::string> unicode_regex_split(const std::string & text, const std
+@@ -1740,6 +1811,7 @@ std::vector<std::string> unicode_regex_split(const std::string & text, const std
              const auto cpts_regex = unicode_cpts_from_utf8(regex_expr);
  
              if (use_collapsed) {
@@ -227,17 +227,16 @@ index cfa2383..f933eb4 100644
                  // sanity-check that the original regex does not contain any non-ASCII characters
                  for (size_t i = 0; i < cpts_regex.size(); ++i) {
                      if (cpts_regex[i] >= 128) {
-@@ -1660,15 +1732,24 @@ std::vector<std::string> unicode_regex_split(const std::string & text, const std
+@@ -1821,14 +1893,23 @@ std::vector<std::string> unicode_regex_split(const std::string & text, const std
      bpe_words.reserve(bpe_offsets.size()); // reserve memory for the approximate size
  
      size_t start = 0;
 -    for (size_t & offset : bpe_offsets) {
--        bpe_words.emplace_back();
--        std::string & word = bpe_words.back();
+-        auto & word = bpe_words.emplace_back();
 -        // Reserve ~2 bytes/cpt average; ASCII pretoks are 1:1.
 -        word.reserve(offset * 2);
 -        for (size_t i = start; i < start + offset; ++i) {
--            unicode_cpt_append_utf8(word, cpts[i]);
+-            unicode_cpt_to_utf8(cpts[i], word);
 +    if (!had_invalid_utf8) {
 +        // Valid UTF-8: original byte spans match cpt→utf8 rebuild exactly.
 +        for (size_t & offset : bpe_offsets) {
@@ -248,11 +247,10 @@ index cfa2383..f933eb4 100644
 +        }
 +    } else {
 +        for (size_t & offset : bpe_offsets) {
-+            bpe_words.emplace_back();
-+            std::string & word = bpe_words.back();
++            auto & word = bpe_words.emplace_back();
 +            word.reserve(offset * 2);
 +            for (size_t i = start; i < start + offset; ++i) {
-+                unicode_cpt_append_utf8(word, cpts[i]);
++                unicode_cpt_to_utf8(cpts[i], word);
 +            }
 +            start += offset;
          }

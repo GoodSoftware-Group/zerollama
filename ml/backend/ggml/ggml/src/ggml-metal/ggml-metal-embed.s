@@ -97,6 +97,11 @@ _ggml_metallib_mul_mm_start:
 .incbin "ggml-metal-embed-mul_mm.metal"
 .globl _ggml_metallib_mul_mm_end
 _ggml_metallib_mul_mm_end:
+.globl _ggml_metallib_mul_mm_tensor_start
+_ggml_metallib_mul_mm_tensor_start:
+.incbin "ggml-metal-embed-mul_mm_tensor.metal"
+.globl _ggml_metallib_mul_mm_tensor_end
+_ggml_metallib_mul_mm_tensor_end:
 .globl _ggml_metallib_quantize_start
 _ggml_metallib_quantize_start:
 .incbin "ggml-metal-embed-quantize.metal"

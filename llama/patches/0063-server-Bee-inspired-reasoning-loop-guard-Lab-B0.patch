@@ -23,7 +23,7 @@ Subject: [PATCH] server: Bee-inspired reasoning loop guard (Lab B0)
  create mode 100644 tools/server/server-schema.cpp.rej
 
 diff --git a/common/arg.cpp b/common/arg.cpp
-index f77fe10..a405cf3 100644
+index fbc884d57..2651602f8 100644
 --- a/common/arg.cpp
 +++ b/common/arg.cpp
 @@ -1298,6 +1298,37 @@ bool common_params_parse(int argc, char ** argv, common_params & params, llama_e
@@ -64,7 +64,7 @@ index f77fe10..a405cf3 100644
      } catch (const std::invalid_argument & ex) {
          fprintf(stderr, "%s\n", ex.what());
          ctx_arg.params = params_org;
-@@ -3810,6 +3841,63 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+@@ -3826,6 +3857,63 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
              params.sampling.reasoning_budget_message = value;
          }
      ).set_examples({LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_COMPLETION, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_THINK_BUDGET_MESSAGE"));
@@ -129,7 +129,7 @@ index f77fe10..a405cf3 100644
          {"--reasoning-preserve"},
          {"--no-reasoning-preserve"},
 diff --git a/common/common.h b/common/common.h
-index 6a9a394..c62b30b 100644
+index 0583f6244..6209dec7e 100644
 --- a/common/common.h
 +++ b/common/common.h
 @@ -299,6 +299,7 @@ struct common_params_sampling {
@@ -174,7 +174,7 @@ index 6a9a394..c62b30b 100644
      int sleep_idle_seconds = -1;   // if >0, server will sleep after this many seconds of idle time
  
 diff --git a/common/sampling.cpp b/common/sampling.cpp
-index 078bfd9..99ae65d 100644
+index 078bfd984..99ae65d5c 100644
 --- a/common/sampling.cpp
 +++ b/common/sampling.cpp
 @@ -319,8 +319,8 @@ struct common_sampler * common_sampler_init(
@@ -204,7 +204,7 @@ index 078bfd9..99ae65d 100644
  
  llama_token_data_array * common_sampler_get_candidates(struct common_sampler * gsmpl, bool do_sort) {
 diff --git a/common/sampling.h b/common/sampling.h
-index f19bd27..917b31a 100644
+index f19bd27c4..917b31a6d 100644
 --- a/common/sampling.h
 +++ b/common/sampling.h
 @@ -3,6 +3,7 @@
@@ -226,7 +226,7 @@ index f19bd27..917b31a 100644
  
  // access the internal list of current candidate tokens
 diff --git a/tools/server/CMakeLists.txt b/tools/server/CMakeLists.txt
-index 9f9393f..25cf0ea 100644
+index 9f9393f98..25cf0ea5d 100644
 --- a/tools/server/CMakeLists.txt
 +++ b/tools/server/CMakeLists.txt
 @@ -29,6 +29,8 @@ add_library(${TARGET} STATIC
@@ -239,7 +239,7 @@ index 9f9393f..25cf0ea 100644
  
  if (BUILD_SHARED_LIBS)
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 815e1ac..fb55715 100644
+index 23658dccd..2f4fc0234 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
 @@ -12,6 +12,7 @@
@@ -295,7 +295,7 @@ index 815e1ac..fb55715 100644
          n_predict_max = -1;
  
          llama_set_sampler(ctx_tgt, id, nullptr);
-@@ -2123,6 +2138,12 @@ private:
+@@ -2151,6 +2166,12 @@ private:
              slot.smpl.reset();
          }
  
@@ -308,7 +308,7 @@ index 815e1ac..fb55715 100644
          // the per-request limit takes priority over the global one
          slot.n_predict_max = task.params.n_predict != -1 ? task.params.n_predict : params_base.n_predict;
  
-@@ -2463,8 +2484,12 @@ private:
+@@ -2491,8 +2512,12 @@ private:
          res->n_tokens_cached       = slot.prompt.n_tokens();
          res->has_new_line          = slot.has_new_line;
          res->stopping_word         = slot.stopping_word;
@@ -321,7 +321,7 @@ index 815e1ac..fb55715 100644
  
          res->verbose           = slot.task->params.verbose;
          res->stream            = slot.task->params.stream;
-@@ -3408,9 +3433,6 @@ private:
+@@ -3420,9 +3445,6 @@ private:
                  } break;
              case SERVER_TASK_TYPE_SLOT_SEQ_COPY:
                  {
@@ -331,7 +331,7 @@ index 815e1ac..fb55715 100644
                      const int id_dst = task.slot_action.id_slot;
                      const int id_src = task.slot_action.id_slot_src;
                      const llama_pos pos_end = task.slot_action.pos_end;
-@@ -3420,6 +3442,11 @@ private:
+@@ -3432,6 +3454,11 @@ private:
                          send_error(task, "Invalid slot ID", ERROR_TYPE_INVALID_REQUEST);
                          break;
                      }
@@ -344,7 +344,7 @@ index 815e1ac..fb55715 100644
                          SRV_DBG("requested slot is unavailable, defer seq-copy task, id_task = %d\n", task.id);
                          queue_tasks.defer(std::move(task));
 diff --git a/tools/server/server-context.cpp.rej b/tools/server/server-context.cpp.rej
-index 27eac48..cadb91d 100644
+index 27eac4874..cadb91d47 100644
 --- a/tools/server/server-context.cpp.rej
 +++ b/tools/server/server-context.cpp.rej
 @@ -1,22 +1,58 @@
@@ -423,7 +423,7 @@ index 27eac48..cadb91d 100644
 -         // initialize samplers
 diff --git a/tools/server/server-loop-guard.cpp b/tools/server/server-loop-guard.cpp
 new file mode 100644
-index 0000000..0fcf10f
+index 000000000..0fcf10fd7
 --- /dev/null
 +++ b/tools/server/server-loop-guard.cpp
 @@ -0,0 +1,253 @@
@@ -682,7 +682,7 @@ index 0000000..0fcf10f
 +}
 diff --git a/tools/server/server-loop-guard.h b/tools/server/server-loop-guard.h
 new file mode 100644
-index 0000000..8ba7d88
+index 000000000..8ba7d883e
 --- /dev/null
 +++ b/tools/server/server-loop-guard.h
 @@ -0,0 +1,47 @@
@@ -734,7 +734,7 @@ index 0000000..8ba7d88
 +    server_loop_guard_result check_low_entropy(const std::vector<llama_token> & tokens) const;
 +};
 diff --git a/tools/server/server-schema.cpp b/tools/server/server-schema.cpp
-index ccae245..0dbd124 100644
+index ccae2458b..0dbd124b2 100644
 --- a/tools/server/server-schema.cpp
 +++ b/tools/server/server-schema.cpp
 @@ -480,6 +480,45 @@ std::vector<std::unique_ptr<field>> make_llama_cmpl_schema(const common_params &
@@ -793,7 +793,7 @@ index ccae245..0dbd124 100644
      params.verbose       = params_base.verbosity > 9;
 diff --git a/tools/server/server-schema.cpp.rej b/tools/server/server-schema.cpp.rej
 new file mode 100644
-index 0000000..193af3a
+index 000000000..193af3a29
 --- /dev/null
 +++ b/tools/server/server-schema.cpp.rej
 @@ -0,0 +1,49 @@
@@ -847,7 +847,7 @@ index 0000000..193af3a
 + 
 +     // debugging
 diff --git a/tools/server/server-task.cpp b/tools/server/server-task.cpp
-index 2a67c3c..55398f2 100644
+index 326d62e00..3eafdd737 100644
 --- a/tools/server/server-task.cpp
 +++ b/tools/server/server-task.cpp
 @@ -12,6 +12,15 @@
@@ -914,7 +914,7 @@ index 2a67c3c..55398f2 100644
          res["completion_probabilities"] = completion_token_output::probs_vector_to_json(probs_output, post_sampling_probs);
      }
 diff --git a/tools/server/server-task.h b/tools/server/server-task.h
-index 40a7337..6ac53a7 100644
+index 40a7337d1..6ac53a71e 100644
 --- a/tools/server/server-task.h
 +++ b/tools/server/server-task.h
 @@ -104,6 +104,7 @@ struct task_params {

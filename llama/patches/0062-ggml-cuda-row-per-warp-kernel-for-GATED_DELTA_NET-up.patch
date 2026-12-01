@@ -10,10 +10,10 @@ Subject: [PATCH] ggml-cuda: row-per-warp kernel for GATED_DELTA_NET (upstream
  create mode 100644 ggml/src/ggml-cuda/gated_delta_net.cu.rej
 
 diff --git a/ggml/src/ggml-cuda/gated_delta_net.cu b/ggml/src/ggml-cuda/gated_delta_net.cu
-index ae2374c..d6a8a8b 100644
+index c38684e8f..fcfface56 100644
 --- a/ggml/src/ggml-cuda/gated_delta_net.cu
 +++ b/ggml/src/ggml-cuda/gated_delta_net.cu
-@@ -287,12 +287,12 @@ static void ggml_cuda_op_gated_delta_net_impl(
+@@ -382,12 +382,12 @@ static void ggml_cuda_op_gated_delta_net_impl(
      ggml_tensor * src_state = dst->src[5];
  
      GGML_TENSOR_LOCALS(int64_t, neq, src_q, ne);
@@ -30,7 +30,7 @@ index ae2374c..d6a8a8b 100644
  
      const int64_t S_v      = nev0;
      const int64_t H        = nev1;
-@@ -326,6 +326,10 @@ static void ggml_cuda_op_gated_delta_net_impl(
+@@ -421,6 +421,10 @@ static void ggml_cuda_op_gated_delta_net_impl(
      GGML_ASSERT(ggml_is_contiguous(src_beta));
      GGML_ASSERT(ggml_is_contiguous(src_state));
  
@@ -43,7 +43,7 @@ index ae2374c..d6a8a8b 100644
      const int64_t sq2 = nbq2 / sizeof(float);
 diff --git a/ggml/src/ggml-cuda/gated_delta_net.cu.rej b/ggml/src/ggml-cuda/gated_delta_net.cu.rej
 new file mode 100644
-index 0000000..bca1022
+index 000000000..bca10222e
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/gated_delta_net.cu.rej
 @@ -0,0 +1,457 @@

@@ -246,7 +246,7 @@ print(chat(model='gemma3', messages=[{'role': 'user', 'content': 'Why is the sky
 ZEROLLAMA_GPU_JOBS=false OLLAMA_NOPRUNE=1 ./zerollama serve
 ```
 
-Vendor pin: **`b94959a6` / b12557** — [runtime/LLAMA_CPP_PIN.md](runtime/LLAMA_CPP_PIN.md). After patch edits: `make -f Makefile.sync clean apply-patches && ./scripts/vendor/sync_vendor_llama.sh`.
+Vendor pin: **`e18d1b21` / b12847** — [runtime/LLAMA_CPP_PIN.md](runtime/LLAMA_CPP_PIN.md). After patch edits: `make -f Makefile.sync clean apply-patches && ./scripts/vendor/sync_vendor_llama.sh`.
 
 ## Documentation
 

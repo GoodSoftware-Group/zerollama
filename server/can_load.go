@@ -54,17 +54,20 @@ func (s *Server) evaluateCanLoad(ctx context.Context, req api.CanLoadRequest) ap
 
 	var warm api.ProcessResponse
 	loadsPaused := false
+	var pauseReasons []string
 	ggmlPending := 0
 	loadedCount := 0
 	if s != nil && s.sched != nil {
 		warm = s.sched.ProcessSnapshot()
 		snap := s.sched.InferenceFleetSnapshot()
 		loadsPaused = snap.LoadsPaused
+		pauseReasons = snap.LoadsPausedReasons
 		ggmlPending = snap.Pending
 		loadedCount = snap.Loaded
 	}
 	resp.Warm = warm
 	resp.LoadsPaused = loadsPaused
+	resp.LoadsPausedReasons = pauseReasons
 	resp.LoadedCount = loadedCount
 	resp.Queue.GgmlPending = ggmlPending
 
@@ -114,12 +117,25 @@ func (s *Server) evaluateCanLoad(ctx context.Context, req api.CanLoadRequest) ap
 	if useRuntime {
 		resp.Backend = "runtime"
 		resp.Confidence = canLoadConfidenceExact
-		return s.evaluateCanLoadRuntime(ctx, req, m, resp, runtimeHealth)
+		return withPauseNote(s.evaluateCanLoadRuntime(ctx, req, m, resp, runtimeHealth), pauseReasons)
 	}
 
 	resp.Backend = "ggml"
 	resp.Notes = "ggml can_load is heuristic (count/concurrency groups only); does not guarantee VRAM fit. Treat needs_eviction as thrash risk."
-	return evaluateCanLoadGgml(s, req, m, resp)
+	return withPauseNote(evaluateCanLoadGgml(s, req, m, resp), pauseReasons)
+}
+
+func withPauseNote(resp api.CanLoadResponse, reasons []string) api.CanLoadResponse {
+	if !resp.LoadsPaused {
+		return resp
+	}
+	note := describeLoadPauses(reasons)
+	if resp.Notes == "" {
+		resp.Notes = note
+		return resp
+	}
+	resp.Notes = note + " " + resp.Notes
+	return resp
 }
 
 func resolveCanLoadModel(modelName string) (*Model, error) {

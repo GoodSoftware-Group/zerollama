@@ -153,6 +153,17 @@ if [[ "${MAC_SETUP_HOST_DEPS:-0}" == "1" ]]; then
   mac_host_deps_path_prepend
 fi
 
+# Training venv before the link. build_zerollama_mac.sh uses its python3-embed
+# when the venv already exists. Building first leaves Xcode's Python 3.9 in the
+# binary, and the GPU job worker then refuses video and music.
+if [[ "${MAC_SETUP_TRAINING:-0}" == "1" ]]; then
+  _mac_setup_step "Training uv venv (.venv-training)"
+  # shellcheck source=scripts/training/training_uv_venv.sh
+  source "${ROOT}/scripts/training/training_uv_venv.sh"
+  training_uv_venv
+  training_uv_verify
+fi
+
 if [[ "${MAC_SETUP_GO:-1}" == "1" ]]; then
   _mac_setup_step "CGO vendor headers"
   ensure_llama_cgo_vendor
@@ -173,14 +184,6 @@ fi
 
 _mac_setup_step "Runtime uv venv"
 runtime_uv_venv
-
-if [[ "${MAC_SETUP_TRAINING:-0}" == "1" ]]; then
-  _mac_setup_step "Training uv venv (.venv-training)"
-  # shellcheck source=scripts/training/training_uv_venv.sh
-  source "${ROOT}/scripts/training/training_uv_venv.sh"
-  training_uv_venv
-  training_uv_verify
-fi
 
 if [[ "${MAC_SETUP_BUILD:-1}" == "1" ]]; then
   _mac_setup_step "Sibling Metal llama.cpp (best-effort)"

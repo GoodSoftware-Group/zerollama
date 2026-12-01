@@ -1,0 +1,23 @@
+{
+  "capabilities": ["video_gen"],
+  "modality_backends": { "video_generation": "wan" },
+  "video_generation": {
+    "runner": "wan-cli",
+    "profile": "wan-dancer-14b",
+    "vram_tier": "80g",
+    "size": "720x1280",
+    "frames": 149,
+    "steps": 48,
+    "precision": "bf16",
+    "quant": "none",
+    "timeout_sec": 14400
+  },
+  "backend_paths": {
+    "wan_dancer_repo": "~/.zerollama/third_party/wan/Wan-Dancer",
+    "wan_dancer_ckpt": "~/.zerollama/third_party/wan/Wan-Dancer-14B",
+    "wan_dancer_venv": "~/.zerollama/third_party/wan/venv-dancer"
+  },
+  "architecture": "amd64",
+  "os": "linux",
+  "rootfs": { "type": "layers", "diff_ids": [] }
+}

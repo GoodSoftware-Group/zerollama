@@ -9,7 +9,7 @@ Subject: [PATCH] ollama: compat loader hook call sites (b9611)
  2 files changed, 29 insertions(+)
 
 diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
-index 808fb44..710d0b6 100644
+index 83c8c042b..9976060cf 100644
 --- a/src/llama-model-loader.cpp
 +++ b/src/llama-model-loader.cpp
 @@ -5,6 +5,7 @@
@@ -58,7 +58,7 @@ index 808fb44..710d0b6 100644
              // make sure there is no duplicated tensor names
              if (weights_map.find(tensor_name) != weights_map.end()) {
                  throw std::runtime_error(format("invalid model: tensor '%s' is duplicated", ggml_get_name(cur)));
-@@ -1792,6 +1803,7 @@ bool llama_model_loader::load_all_data(
+@@ -1878,6 +1889,7 @@ bool llama_model_loader::load_all_data(
          }
  
          size_t n_size = ggml_nbytes(cur);
@@ -67,7 +67,7 @@ index 808fb44..710d0b6 100644
          const bool from_mapping = use_mmap || lazy.has(cur);
  
 diff --git a/tools/mtmd/mtmd-model.cpp b/tools/mtmd/mtmd-model.cpp
-index e26824d..fbc34e9 100644
+index 508dfbe94..e33658bc7 100644
 --- a/tools/mtmd/mtmd-model.cpp
 +++ b/tools/mtmd/mtmd-model.cpp
 @@ -7,6 +7,7 @@
@@ -89,7 +89,7 @@ index e26824d..fbc34e9 100644
          const int n_tensors = gguf_get_n_tensors(ctx_gguf.get());
  
          // print gguf info
-@@ -4361,6 +4366,9 @@ struct mtmd_model_loader {
+@@ -4452,6 +4457,9 @@ struct mtmd_model_loader {
                      auto it_off = tensor_offset.find(t->name);
                      GGML_ASSERT(it_off != tensor_offset.end() && "no offset for tensor");
                      const size_t offset = it_off->second;
@@ -99,7 +99,7 @@ index e26824d..fbc34e9 100644
                      fin.seekg(offset, std::ios::beg);
                      if (!fin) {
                          throw std::runtime_error(mtmd_format("%s: failed to seek for tensor %s\n", __func__, t->name));
-@@ -5074,6 +5082,15 @@ size_t mtmd_model::cbx_read_tensor(const char * name, float * out, size_t n_max)
+@@ -5193,6 +5201,15 @@ size_t mtmd_model::cbx_read_tensor(const char * name, float * out, size_t n_max)
  }
  
  int mtmd_model::n_mmproj_embd() const {

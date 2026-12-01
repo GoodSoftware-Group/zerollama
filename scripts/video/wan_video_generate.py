@@ -112,6 +112,8 @@ def profile_task(profile: str) -> str:
         return "ti2v-5B"
     if p in ("wan-dancer-14b", "wan-dancer", "dancer-14b", "dancer"):
         return "dancer-14B"
+    if p in ("wan2.2-animate-2-mlx", "animate-2-mlx", "animate2-mlx"):
+        return "animate-2-mlx"
     if p in ("wan2.2-animate-2-14b", "wan2.2-animate-2", "animate-2-14b", "animate2"):
         return "animate-2-14B"
     if p in ("wan2.2-animate-14b", "wan2.2-animate", "animate-14b", "animate"):
@@ -1098,6 +1100,126 @@ def build_a14b_mlx_cmd(
     ]
 
 
+def run_animate2_mlx_job(
+    *,
+    python_bin: str,
+    prompt: str,
+    out: Path,
+    seed: str,
+    sub_env: dict[str, str],
+) -> int:
+    """Run Animate-2 MLX via animate2-mlx engine.generate_cli. No CUDA / Comfy / pose.
+
+    CUDA contract: options.frames = segment clip_len; options.max_seconds trims the drive.
+    """
+    mlx_dir = (sub_env.get("WAN_ANIMATE2_MLX_DIR") or sub_env.get("WAN_CKPT_DIR") or "").strip()
+    if not mlx_dir:
+        eprint("WAN_ANIMATE2_MLX_DIR is required")
+        return 1
+    mlx_path = Path(mlx_dir).expanduser().resolve()
+    if not (mlx_path / "mlx" / "animate2_dit.safetensors").is_file():
+        eprint(f"Animate-2 MLX DiT missing under {mlx_path}/mlx/")
+        return 1
+    refer = (sub_env.get("WAN_REFER_IMAGE") or sub_env.get("VIDEO_REFER_IMAGE") or "").strip()
+    drive = (sub_env.get("WAN_DRIVING_VIDEO") or sub_env.get("VIDEO_DRIVING_VIDEO") or "").strip()
+    if not refer or not Path(refer).is_file():
+        eprint("WAN_REFER_IMAGE (staged reference image) is required")
+        return 1
+    if not drive or not Path(drive).is_file():
+        eprint("WAN_DRIVING_VIDEO (staged driving video) is required")
+        return 1
+    width = int(sub_env.get("WAN_WIDTH") or "0")
+    height = int(sub_env.get("WAN_HEIGHT") or "0")
+    clip_len = int(sub_env.get("WAN_CLIP_LEN") or sub_env.get("WAN_FRAMES") or "37")
+    steps = int(sub_env.get("WAN_STEPS") or "10")
+    fps = float(sub_env.get("WAN_FPS") or "16")
+    max_seconds = float(sub_env.get("WAN_MAX_SECONDS") or "5")
+    seed_i = int(seed) if str(seed).strip() else 42
+    prompt_ref = (sub_env.get("WAN_PROMPT_REF") or prompt).strip()
+    wait_timeout = float(sub_env.get("WAN_SUBPROCESS_TIMEOUT") or "7200")
+
+    cmd = [
+        python_bin,
+        "-u",
+        "-m",
+        "engine.generate_cli",
+        "--ref",
+        refer,
+        "--drive",
+        drive,
+        "--prompt",
+        prompt,
+        "--prompt-ref",
+        prompt_ref,
+        "--out",
+        str(out),
+        "--width",
+        str(width),
+        "--height",
+        str(height),
+        "--clip-len",
+        str(clip_len),
+        "--max-seconds",
+        str(max_seconds),
+        "--steps",
+        str(steps),
+        "--fps",
+        str(fps),
+        "--seed",
+        str(seed_i),
+        "--solver",
+        "unipc",
+    ]
+    eprint(
+        f"animate2-mlx: {width}x{height} clip_len={clip_len} max_seconds={max_seconds} "
+        f"steps={steps} fps={fps} cwd={mlx_path}"
+    )
+    job_env = dict(sub_env)
+    # engine package lives at animate2-mlx/; vendor mlx_video is on engine.__path__
+    prev = job_env.get("PYTHONPATH", "")
+    job_env["PYTHONPATH"] = str(mlx_path) + (os.pathsep + prev if prev else "")
+    job_env["PYTHONUNBUFFERED"] = "1"
+    progress(0, "starting Wan Animate-2 MLX")
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(mlx_path),
+            env=job_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+    except OSError as exc:
+        eprint(f"failed to launch Animate-2 MLX runner: {exc}")
+        return 1
+    last_pct = 0.0
+    try:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            line = line.rstrip()
+            if line:
+                print(line, flush=True)
+            if bumped := progress_from_log_line(line, last_pct):
+                last_pct = max(last_pct, bumped)
+        try:
+            code = proc.wait(timeout=wait_timeout)
+        except subprocess.TimeoutExpired:
+            eprint("Animate-2 MLX timed out; killing process group")
+            _kill_process_group(proc)
+            return 1
+    except Exception:
+        _kill_process_group(proc)
+        raise
+    if code != 0:
+        return code
+    if not out.is_file() or out.stat().st_size < 512:
+        eprint(f"Animate-2 MLX output missing or too small: {out}")
+        return 1
+    progress(100, "done")
+    print("TRAINING_COMPLETE", flush=True)
+    return 0
+
+
 def run_a14b_mlx_job(
     *,
     python_bin: str,
@@ -1747,7 +1869,7 @@ def _main_impl() -> int:
         return 1
 
     out = Path(out_path).expanduser() if out_path else Path()
-    if task in ("a14b-gguf", "a14b-mlx"):
+    if task in ("a14b-gguf", "a14b-mlx", "animate-2-mlx"):
         if not prompt or not out_path:
             eprint("WAN_PROMPT and WAN_OUTPUT_PATH are required")
             return 1
@@ -1759,6 +1881,17 @@ def _main_impl() -> int:
             sub_env = prepare_wan_subprocess_env(python_bin, pin_cuda_device=True)
             sub_env["WAN_MMGP"] = "0"
             return run_a14b_gguf_job(
+                python_bin=python_bin,
+                prompt=prompt,
+                out=out,
+                seed=seed,
+                sub_env=sub_env,
+            )
+        if task == "animate-2-mlx":
+            progress(0, "starting Wan Animate-2 MLX")
+            eprint(f"using python: {python_bin}")
+            sub_env = prepare_wan_subprocess_env(python_bin, pin_cuda_device=False)
+            return run_animate2_mlx_job(
                 python_bin=python_bin,
                 prompt=prompt,
                 out=out,

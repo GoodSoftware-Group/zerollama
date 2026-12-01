@@ -10,7 +10,7 @@ This file is the **executive roadmap**: a short view of what matters next.
 
 ## Now
 
-- **Prompt reuse is in the quilt, not in the running binary.** Patches **0162–0186** restore a repeated agent prefix. A cold prompt is the same speed. The gain shows up after `llama-server` is rebuilt from `vendor/llama-cpp-b12557` (lab port; Mac ggml stays the default). No new HTTP knobs. [kinetic-prompt-reuse.md](design/serving/kinetic-prompt-reuse.md) · [findings](design/serving/kinetic-prompt-reuse-findings.md).
+- **Prompt reuse is in the quilt, not in the running binary.** Patches **0159–0183** restore a repeated agent prefix. A cold prompt is the same speed. The gain shows up after `llama-server` is rebuilt from `vendor/llama-cpp-b12847` (lab port; Mac ggml stays the default). No new HTTP knobs. [kinetic-prompt-reuse.md](design/serving/kinetic-prompt-reuse.md) · [findings](design/serving/kinetic-prompt-reuse-findings.md).
 - **Core serving:** Phase **15** page bind / native decode closure, Phase **16** edge cleanup, and Phase **11** admission polish. Detailed backlog: [core-serving.md](roadmaps/core-serving.md#local-inference--actionable-phases).
 - **Apple serving:** keep product-track Apple work on **M16** Flash-MoE and **M24** GGUF MTP. Details: [core-serving.md](roadmaps/core-serving.md#apple-silicon--metal-track).
 - **Surfaces and integrations:** Eliza route hardening, **LAYA1/LAYA2**, and the **AR7** auto-router gate. Details: [surfaces-and-integrations.md](roadmaps/surfaces-and-integrations.md#zerollama-remote-cloud-eliza), [structured surfaces](roadmaps/surfaces-and-integrations.md#structured-inference-surfaces).

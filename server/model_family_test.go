@@ -91,6 +91,47 @@ func TestIsGptOSSFamily(t *testing.T) {
 	}
 }
 
+func TestDefaultRendererParserForMLXChatFamilies(t *testing.T) {
+	cases := []struct {
+		family   string
+		renderer string
+		parser   string
+	}{
+		{"bailing_hybrid", "bailing", "qwen3-thinking"},
+		{"raon1_mini", "raon", "qwen3-thinking"},
+		{"inkling2_loop", "inkling", "inkling"},
+	}
+	for _, tt := range cases {
+		m := &Model{Config: model.ConfigV2{ModelFamily: tt.family}}
+		if got := defaultRendererForFamily(m); got != tt.renderer {
+			t.Errorf("%s renderer = %q, want %q", tt.family, got, tt.renderer)
+		}
+		if got := defaultParserForFamily(m); got != tt.parser {
+			t.Errorf("%s parser = %q, want %q", tt.family, got, tt.parser)
+		}
+	}
+}
+
+func TestCapabilitiesMLXChatFamiliesThink(t *testing.T) {
+	tmpl, err := template.Parse("{{ .Prompt }}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range []string{"bailing_hybrid", "raon1_mini", "inkling2_loop"} {
+		m := Model{
+			Config: model.ConfigV2{
+				ModelFamily:  family,
+				ModelFormat:  "safetensors",
+				Capabilities: []string{"completion"},
+			},
+			Template: tmpl,
+		}
+		if !slices.Contains(m.Capabilities(), model.CapabilityThinking) {
+			t.Fatalf("%s Capabilities() = %v, want thinking", family, m.Capabilities())
+		}
+	}
+}
+
 func TestResolveParserNameForGptOSSMLX(t *testing.T) {
 	m := &Model{Config: model.ConfigV2{ModelFamily: "gpt_oss", ModelFormat: "safetensors"}}
 	if got := resolveParserName(m); got != "harmony" {

@@ -413,8 +413,12 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
     $(_clef_cmake_args) \
     $(_strands_cmake_args)
   cmake --build "${BUILD}" --target llama-server -j"$(_build_jobs)" || {
-    echo "error: llama-server build failed; cleaning ${BUILD}" >&2
-    rm -rf "${BUILD}"
+    if [[ "${ZEROLLAMA_KEEP_LLAMA_BUILD:-}" == "1" ]]; then
+      echo "error: llama-server build failed; keeping ${BUILD} (ZEROLLAMA_KEEP_LLAMA_BUILD=1)" >&2
+    else
+      echo "error: llama-server build failed; cleaning ${BUILD}" >&2
+      rm -rf "${BUILD}"
+    fi
     exit 1
   }
   BIN="${BUILD}/bin/llama-server"

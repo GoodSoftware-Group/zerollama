@@ -1114,6 +1114,133 @@ func TestIsWanAnimateProfileDoesNotMatchAnimate2(t *testing.T) {
 	}
 }
 
+func TestIsWanAnimate2MLXProfile(t *testing.T) {
+	if !isWanAnimate2MLXProfile(wanProfile22Animate2MLX) {
+		t.Fatal("expected isWanAnimate2MLXProfile")
+	}
+	if isWanAnimate2Profile(wanProfile22Animate2MLX) {
+		t.Fatal("Animate-2 MLX must not classify as CUDA Animate-2")
+	}
+	if !isWanAnimateFamilyProfile(wanProfile22Animate2MLX) {
+		t.Fatal("Animate-2 MLX belongs to the animate media family")
+	}
+	if got := wanInstallProfile(wanProfile22Animate2MLX); got != "animate2-mlx" {
+		t.Fatalf("wanInstallProfile: got %q", got)
+	}
+	if got := defaultWanTimeout(wanProfile22Animate2MLX); got != wanAnimate2MLXTimeoutSec {
+		t.Fatalf("defaultWanTimeout: got %d", got)
+	}
+
+	cfg := model.VideoGenerationConfig{Profile: wanProfile22Animate2MLX, Frames: 17, Size: "512x288"}
+	err := validateWanAnimate2MLXPlan(cfg, nil)
+	if runtime.GOOS != "darwin" {
+		if err == nil {
+			t.Fatal("expected Linux 400 for Animate-2 MLX")
+		}
+	} else if err != nil {
+		t.Fatal(err)
+	}
+
+	prev := wanAnimate2MLXPlatformErr
+	wanAnimate2MLXPlatformErr = func() error { return nil }
+	t.Cleanup(func() { wanAnimate2MLXPlatformErr = prev })
+	if err := validateWanAnimate2MLXPlan(cfg, map[string]any{"animate_mode": "animation"}); err == nil {
+		t.Fatal("expected animate_mode reject")
+	}
+	big := model.VideoGenerationConfig{Profile: wanProfile22Animate2MLX, Frames: 17, Size: "1280x720"}
+	if err := validateWanAnimate2MLXPlan(big, nil); err == nil {
+		t.Fatal("expected 720p area reject")
+	}
+	ok := model.VideoGenerationConfig{Profile: wanProfile22Animate2MLX, Frames: 17, Size: "480x832"}
+	if err := validateWanAnimate2MLXPlan(ok, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// CUDA Animate-2 still Darwin-400
+	cudaErr := validateWanAnimate2Plan(model.VideoGenerationConfig{Profile: wanProfile22Animate2_14B}, nil)
+	if runtime.GOOS == "darwin" && cudaErr == nil {
+		t.Fatal("expected Darwin 400 for CUDA Animate-2")
+	}
+}
+
+func TestBuildWanAnimate2MLXPayloadContract(t *testing.T) {
+	prev := wanAnimate2MLXPlatformErr
+	wanAnimate2MLXPlatformErr = func() error { return nil }
+	t.Cleanup(func() { wanAnimate2MLXPlatformErr = prev })
+
+	root := findRepoRoot(t)
+	t.Setenv("ZEROLLAMA_REPO", root)
+
+	base := t.TempDir()
+	mlxDir := filepath.Join(base, "animate2-mlx")
+	if err := os.MkdirAll(filepath.Join(mlxDir, "mlx"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mlxDir, "mlx", "animate2_dit.safetensors"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	venv := filepath.Join(base, "venv")
+	if err := os.MkdirAll(filepath.Join(venv, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(venv, "bin", "python3"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	staging := t.TempDir()
+	if err := os.WriteFile(filepath.Join(staging, "000.png"), []byte("img"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, "001.mp4"), []byte("vid"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := model.ConfigV2{
+		ModalityBackends: map[string]string{model.ModalityVideoGeneration: model.BackendWan},
+		BackendPaths: map[string]string{
+			"wan_animate2_mlx_dir":  mlxDir,
+			"wan_animate2_mlx_venv": venv,
+		},
+		VideoGeneration: &model.VideoGenerationConfig{
+			Profile:    wanProfile22Animate2MLX,
+			VRAMTier:   "uma",
+			Frames:     37,
+			Steps:      10,
+			TimeoutSec: 7200,
+			// Size empty → auto-fit
+		},
+	}
+	opts := map[string]any{
+		"reference_image": "character",
+		"driving_video":   "motion",
+		"max_seconds":     3,
+	}
+	payload, err := buildWanVideoPayload(cfg, *cfg.VideoGeneration, "wan2.2-animate-2-mlx", "a kitten", nil, time.Now().UTC(), staging, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload.Env["WAN_FPS"] != "16" {
+		t.Fatalf("WAN_FPS=%q want 16 (CUDA helper must not leave 24)", payload.Env["WAN_FPS"])
+	}
+	if payload.Env["WAN_SAMPLE_GUIDE_SCALE"] != "1.0" {
+		t.Fatalf("guide=%q want 1.0", payload.Env["WAN_SAMPLE_GUIDE_SCALE"])
+	}
+	if payload.Env["WAN_CLIP_LEN"] != "37" || payload.Env["WAN_FRAMES"] != "37" {
+		t.Fatalf("clip_len frames=%q clip=%q", payload.Env["WAN_FRAMES"], payload.Env["WAN_CLIP_LEN"])
+	}
+	if payload.Env["WAN_MAX_SECONDS"] != "3" {
+		t.Fatalf("WAN_MAX_SECONDS=%q want 3", payload.Env["WAN_MAX_SECONDS"])
+	}
+	if payload.Env["WAN_WIDTH"] != "0" || payload.Env["WAN_HEIGHT"] != "0" {
+		t.Fatalf("auto-fit canvas should be 0x0, got %sx%s", payload.Env["WAN_WIDTH"], payload.Env["WAN_HEIGHT"])
+	}
+	if !strings.HasSuffix(payload.Env["WAN_REFER_IMAGE"], "000.png") {
+		t.Fatalf("WAN_REFER_IMAGE: %q", payload.Env["WAN_REFER_IMAGE"])
+	}
+	if !strings.HasSuffix(payload.Env["WAN_DRIVING_VIDEO"], "001.mp4") {
+		t.Fatalf("WAN_DRIVING_VIDEO: %q", payload.Env["WAN_DRIVING_VIDEO"])
+	}
+}
+
 func TestValidateWanAnimatePlan(t *testing.T) {
 	cfg := model.VideoGenerationConfig{Profile: wanProfile22Animate14B, Frames: 77}
 	opts := map[string]any{

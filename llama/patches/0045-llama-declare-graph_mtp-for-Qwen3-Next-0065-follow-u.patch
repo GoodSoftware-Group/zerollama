@@ -9,10 +9,10 @@ Nested MTP graph type was used by qwen3next.cpp but missing from models.h.
  1 file changed, 4 insertions(+)
 
 diff --git a/src/models/models.h b/src/models/models.h
-index e7849e0..496277c 100644
+index 75446b0de..9b4d5665d 100644
 --- a/src/models/models.h
 +++ b/src/models/models.h
-@@ -3251,6 +3251,10 @@ struct llama_model_kimi_linear : public llama_model_base {
+@@ -3533,6 +3533,10 @@ struct llama_model_kimi_linear : public llama_model_base {
                              int   il);
      };
  

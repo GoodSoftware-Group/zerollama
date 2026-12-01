@@ -9,10 +9,10 @@ Subject: [PATCH] llama-vocab: pretok cache once per session not per fragment
  2 files changed, 19 insertions(+), 31 deletions(-)
 
 diff --git a/src/llama-vocab.cpp b/src/llama-vocab.cpp
-index cd0b58a..ffddf08 100644
+index e93d82604..0b8d08e27 100644
 --- a/src/llama-vocab.cpp
 +++ b/src/llama-vocab.cpp
-@@ -1392,6 +1392,7 @@ private:
+@@ -1409,6 +1409,7 @@ private:
      std::vector<llm_symbol> symbols_final;
      llm_bigram_bpe::queue work_queue;
      llm_bpe_pretok_cache pretok_cache;
@@ -21,7 +21,7 @@ index cd0b58a..ffddf08 100644
  
  //
 diff --git a/src/llama-vocab.cpp.rej b/src/llama-vocab.cpp.rej
-index f0df290..ac216dd 100644
+index f0df29005..ac216dd3a 100644
 --- a/src/llama-vocab.cpp.rej
 +++ b/src/llama-vocab.cpp.rej
 @@ -1,36 +1,23 @@

@@ -10,10 +10,10 @@ Subject: [PATCH] ollama: ggml no-alloc scheduler mode (b9509 port)
  3 files changed, 94 insertions(+), 3 deletions(-)
 
 diff --git a/ggml/include/ggml-backend.h b/ggml/include/ggml-backend.h
-index 56d6103..486074f 100644
+index e4be4e72d..a9462e884 100644
 --- a/ggml/include/ggml-backend.h
 +++ b/ggml/include/ggml-backend.h
-@@ -352,6 +352,7 @@ extern "C" {
+@@ -354,6 +354,7 @@ extern "C" {
  
      // Initialize a backend scheduler, backends with low index are given priority over backends with high index
      GGML_API ggml_backend_sched_t ggml_backend_sched_new(ggml_backend_t * backends, ggml_backend_buffer_type_t * bufts, int n_backends, size_t graph_size, bool parallel, bool op_offload);
@@ -22,7 +22,7 @@ index 56d6103..486074f 100644
  
      // Initialize backend buffers from a measure graph
 diff --git a/ggml/src/ggml-backend-impl.h b/ggml/src/ggml-backend-impl.h
-index efb5f63..e20f1b8 100644
+index 3017cc298..70966e4e1 100644
 --- a/ggml/src/ggml-backend-impl.h
 +++ b/ggml/src/ggml-backend-impl.h
 @@ -30,12 +30,17 @@ extern "C" {
@@ -43,7 +43,7 @@ index efb5f63..e20f1b8 100644
      };
  
      // [TAG_ALLOC_SIZE_EXPAND]
-@@ -84,6 +89,7 @@ extern "C" {
+@@ -85,6 +90,7 @@ extern "C" {
          void * context;
          size_t size;
          enum ggml_backend_buffer_usage usage;
@@ -51,7 +51,7 @@ index efb5f63..e20f1b8 100644
      };
  
      GGML_API ggml_backend_buffer_t ggml_backend_buffer_init(
-@@ -162,6 +168,16 @@ extern "C" {
+@@ -172,6 +178,16 @@ extern "C" {
  
          // (optional) sort/optimize the nodes in the graph
          void                      (*graph_optimize)    (ggml_backend_t backend, struct ggml_cgraph * cgraph, struct ggml_backend_graph_optimize_params * params);
@@ -69,10 +69,10 @@ index efb5f63..e20f1b8 100644
  
      struct ggml_backend {
 diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
-index 082e34a..c98278f 100644
+index 4a8ce67f9..299fbd37a 100644
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
-@@ -37,11 +37,27 @@ const char * ggml_backend_buft_name(ggml_backend_buffer_type_t buft) {
+@@ -38,11 +38,27 @@ const char * ggml_backend_buft_name(ggml_backend_buffer_type_t buft) {
  }
  
  ggml_backend_buffer_t ggml_backend_buft_alloc_buffer(ggml_backend_buffer_type_t buft, size_t size) {
@@ -101,7 +101,7 @@ index 082e34a..c98278f 100644
      return buft->iface.alloc_buffer(buft, size);
  }
  
-@@ -243,7 +259,8 @@ ggml_backend_buffer_t ggml_backend_buffer_init(
+@@ -244,7 +260,8 @@ ggml_backend_buffer_t ggml_backend_buffer_init(
          /* .buft      = */ buft,
          /* .context   = */ context,
          /* .size      = */ size,
@@ -111,7 +111,7 @@ index 082e34a..c98278f 100644
      };
  
      return buffer;
-@@ -282,6 +299,12 @@ void * ggml_backend_buffer_get_base(ggml_backend_buffer_t buffer) {
+@@ -283,6 +300,12 @@ void * ggml_backend_buffer_get_base(ggml_backend_buffer_t buffer) {
          return NULL;
      }
  
@@ -124,7 +124,7 @@ index 082e34a..c98278f 100644
      void * base = buffer->iface.get_base(buffer);
  
      GGML_ASSERT(base != NULL && "backend buffer base cannot be NULL");
-@@ -1263,6 +1286,12 @@ struct ggml_backend_sched {
+@@ -1277,6 +1300,12 @@ struct ggml_backend_sched {
      int n_prefetched;
      int prefetch_split;     // the split that reads the prefetched inputs
      int prefetch_backend_id; // the backend that copies them
@@ -137,7 +137,7 @@ index 082e34a..c98278f 100644
  };
  
  #define hash_id(tensor) ggml_hash_find_or_insert(&sched->hash_set, tensor)
-@@ -2314,6 +2343,19 @@ ggml_backend_sched_t ggml_backend_sched_new(
+@@ -2389,6 +2418,19 @@ ggml_backend_sched_t ggml_backend_sched_new(
          size_t graph_size,
          bool parallel,
          bool op_offload) {
@@ -157,7 +157,7 @@ index 082e34a..c98278f 100644
      GGML_ASSERT(n_backends > 0);
      GGML_ASSERT(n_backends <= GGML_SCHED_MAX_BACKENDS);
      GGML_ASSERT(ggml_backend_dev_type(ggml_backend_get_device(backends[n_backends - 1])) == GGML_BACKEND_DEVICE_TYPE_CPU);
-@@ -2370,10 +2412,13 @@ ggml_backend_sched_t ggml_backend_sched_new(
+@@ -2449,10 +2491,13 @@ ggml_backend_sched_t ggml_backend_sched_new(
                  sched->events[b][c] = ggml_backend_event_new(backends[b]->device);
              }
          }
@@ -171,7 +171,7 @@ index 082e34a..c98278f 100644
  
      ggml_backend_sched_reset(sched);
  
-@@ -2389,6 +2434,10 @@ void ggml_backend_sched_free(ggml_backend_sched_t sched) {
+@@ -2468,6 +2513,10 @@ void ggml_backend_sched_free(ggml_backend_sched_t sched) {
              ggml_backend_event_free(sched->events[b][c]);
          }
          ggml_backend_event_free(sched->prefetch_events[b]);
@@ -182,7 +182,7 @@ index 082e34a..c98278f 100644
      }
      ggml_gallocr_free(sched->galloc);
      ggml_free(sched->ctx);
-@@ -2450,6 +2499,25 @@ bool ggml_backend_sched_reserve(ggml_backend_sched_t sched, struct ggml_cgraph *
+@@ -2529,6 +2578,25 @@ bool ggml_backend_sched_reserve(ggml_backend_sched_t sched, struct ggml_cgraph *
          return false;
      }
  
@@ -208,7 +208,7 @@ index 082e34a..c98278f 100644
      ggml_backend_sched_reset(sched);
  
      return true;
-@@ -2567,7 +2635,13 @@ size_t ggml_backend_sched_get_attempted_buffer_size(ggml_backend_sched_t sched,
+@@ -2646,7 +2714,13 @@ size_t ggml_backend_sched_get_attempted_buffer_size(ggml_backend_sched_t sched,
      int backend_index = ggml_backend_sched_backend_id(sched, backend);
      GGML_ASSERT(backend_index >= 0 && backend_index < sched->n_backends);
  

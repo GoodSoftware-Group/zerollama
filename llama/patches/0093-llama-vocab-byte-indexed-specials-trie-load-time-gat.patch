@@ -13,10 +13,10 @@ held. See docs/faster-bpe-tokenize.md (M15d / 0113).
  1 file changed, 92 insertions(+), 36 deletions(-)
 
 diff --git a/src/llama-vocab.cpp b/src/llama-vocab.cpp
-index 24fac3b..4b62354 100644
+index 6c42f1e2b..f93df7cd3 100644
 --- a/src/llama-vocab.cpp
 +++ b/src/llama-vocab.cpp
-@@ -67,6 +67,47 @@ struct naive_trie {
+@@ -71,6 +71,47 @@ struct naive_trie {
      llama_token value;
  };
  
@@ -64,7 +64,7 @@ index 24fac3b..4b62354 100644
  //
  // tokenizers
  //
-@@ -2627,9 +2668,14 @@ struct llama_vocab::impl {
+@@ -2641,9 +2682,14 @@ struct llama_vocab::impl {
      std::vector<token_data>                      id_to_token;
  
      std::vector<llama_token> cache_special_tokens;
@@ -80,9 +80,9 @@ index 24fac3b..4b62354 100644
 +    unsigned char specials_only_byte    = 0;
 +    unsigned char specials_only_byte_ud = 0;
      std::vector<std::string> cache_token_to_piece; // llama_token_to_piece(special = true);
+     using bpe_rank_key = std::pair<std::string_view, std::string_view>;
      struct pair_hash {
-         size_t operator()(const std::pair<std::string, std::string> & p) const {
-@@ -3909,15 +3955,39 @@ void llama_vocab::impl::load(llama_model_loader & ml, const LLM_KV & kv) {
+@@ -3925,15 +3971,39 @@ void llama_vocab::impl::load(llama_model_loader & ml, const LLM_KV & kv) {
              }
          );
  
@@ -125,7 +125,7 @@ index 24fac3b..4b62354 100644
      }
  
      // build token to piece cache
-@@ -4128,34 +4198,18 @@ void llama_vocab::impl::init_tokenizer(enum llama_vocab_type type) {
+@@ -4144,34 +4214,18 @@ void llama_vocab::impl::init_tokenizer(enum llama_vocab_type type) {
  // #define PRETOKENIZERDEBUG
  
  void llama_vocab::impl::tokenizer_st_partition(std::forward_list<fragment_buffer_variant> & buffer, bool parse_special) const {
@@ -167,7 +167,7 @@ index 24fac3b..4b62354 100644
      }
  
      std::forward_list<fragment_buffer_variant> out;
-@@ -4197,21 +4251,23 @@ void llama_vocab::impl::tokenizer_st_partition(std::forward_list<fragment_buffer
+@@ -4213,21 +4267,23 @@ void llama_vocab::impl::tokenizer_st_partition(std::forward_list<fragment_buffer
                  continue;
              }
  

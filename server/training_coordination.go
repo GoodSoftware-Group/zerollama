@@ -78,7 +78,7 @@ func (s *Server) finalizeInferenceCoordination(ctx context.Context) {
 		return
 	}
 	if s.sched != nil {
-		s.sched.ResumeLoads()
+		s.sched.ResumeLoads(pauseReasonShutdown)
 	}
 	h := runtimeInferenceHealth(ctx)
 	s.pushRuntimeCoordinationFinal(ctx, h)

@@ -11,6 +11,7 @@ package vram
 
 import (
 	"context"
+	"strings"
 
 	"github.com/ollama/ollama/internal/runtimeclient"
 )
@@ -27,16 +28,22 @@ type ForcedEvictor interface {
 	UnloadAllRunnersForced()
 }
 
-// TrainingEvictor adds pause/resume around eviction (training OOM and proactive load_model).
+// TrainingEvictor adds pause/resume around eviction (training OOM, gpu job submit, media exclusive).
+// reason is the holder label logged by the scheduler (gpu_job:run_script, media_exclusive:music, …).
 type TrainingEvictor interface {
 	Evictor
-	PauseNewLoads()
-	ResumeLoads()
+	PauseNewLoads(reason string)
+	ResumeLoads(reason string)
 }
 
 // ReleaseRuntimeVRAM stops the embedded runtime's llama-server subprocess when configured.
 func ReleaseRuntimeVRAM(ctx context.Context) {
-	runtimeclient.TrainingHandoff(ctx)
+	ReleaseRuntimeVRAMFor(ctx, "")
+}
+
+// ReleaseRuntimeVRAMFor is ReleaseRuntimeVRAM with the caller named in the handoff log.
+func ReleaseRuntimeVRAMFor(ctx context.Context, purpose string) {
+	runtimeclient.TrainingHandoff(ctx, purpose)
 }
 
 // PrepareForLegacyRunner frees Python runtime GPU before a ggml runner load.
@@ -77,20 +84,25 @@ func PrepareForRuntimeInference(ctx context.Context, evictor Evictor, opts ...Pr
 	runtimeclient.ResumeInference(ctx)
 }
 
-// PrepareForTraining evicts inference VRAM before training load_model (OOM path uses the same).
-// Always force-clears pins: training must reclaim GPU even if /api/pin leases are active.
+// PrepareForTraining evicts inference VRAM before a GPU job (train, music, video) or a training OOM retry.
+// reason names the holder (see PauseReasonGPUJob, PauseReasonMedia, PauseReasonTrainingOOM).
+// Always force-clears pins: the job must reclaim GPU even if /api/pin leases are active.
 // Does not resume ggml loads here — server.runTrainingGPUPolicyMonitor holds PauseNewLoads
-// while training occupies the GPU when ZEROLLAMA_BLOCK_INFERENCE_DURING_TRAINING is enabled.
-func PrepareForTraining(ctx context.Context, evictor TrainingEvictor) {
+// while the job occupies the GPU when ZEROLLAMA_BLOCK_INFERENCE_DURING_TRAINING is enabled.
+func PrepareForTraining(ctx context.Context, evictor TrainingEvictor, reason string) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		reason = PauseReasonGPUJob("job")
+	}
 	if evictor != nil {
-		evictor.PauseNewLoads()
+		evictor.PauseNewLoads(reason)
 		if f, ok := evictor.(ForcedEvictor); ok {
 			f.UnloadAllRunnersForced()
 		} else {
 			evictor.UnloadAllRunners()
 		}
 	}
-	ReleaseRuntimeVRAM(ctx)
+	ReleaseRuntimeVRAMFor(ctx, reason)
 }
 
 // ImageGenEvictor evicts non-image runners before MLX imagegen load.

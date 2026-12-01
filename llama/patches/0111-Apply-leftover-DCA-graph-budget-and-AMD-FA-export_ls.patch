@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Odilitime <janesmith@airmail.cc>
+Date: Fri, 21 Aug 2026 01:04:00 -0700
+Subject: [PATCH] Apply leftover DCA graph budget and AMD FA export_lse guards.
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+.rej hunks from the messy DCA squash: 24× node budget when Dual Chunk
+Attention is on, and skip AMD MMA when LSE export is required.
+---
+ ggml/src/ggml-cuda/fattn.cu | 29 +++++++++++++++++------------
+ src/llama-context.cpp       |  5 +++++
+ 2 files changed, 22 insertions(+), 12 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/fattn.cu b/ggml/src/ggml-cuda/fattn.cu
+index 0520db563..1fbbe42de 100644
+--- a/ggml/src/ggml-cuda/fattn.cu
++++ b/ggml/src/ggml-cuda/fattn.cu
+@@ -803,24 +803,29 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
+ 
+     // AMD MFMA needs a certain minimum batch size to outscale the tile kernel for large head sizes.
+     if (amd_mfma_available(cc) && Q->ne[0] != 40 && Q->ne[0] != 72) {
+-        if ((Q->ne[0] <= 64 && Q->ne[1] * ncols2 > 8)) {
+-            return BEST_FATTN_KERNEL_MMA_F16;
+-        }
+-        if ((Q->ne[0] <= 128 && Q->ne[1] * ncols2 > 16)) {
+-            return BEST_FATTN_KERNEL_MMA_F16;
+-        }
+-        if ((Q->ne[0] <= 256 && Q->ne[1] * ncols2 > 64)) {
+-            return BEST_FATTN_KERNEL_MMA_F16;
+-        }
+-        if (Q->ne[0] > 256 && gqa_opt_applies && Q->ne[1] * ncols2 > 128) {
+-            return BEST_FATTN_KERNEL_MMA_F16;
++        // MMA LSE meta is incomplete on AMD; DCA export stays on the tile kernel.
++        if (!export_lse) {
++            if ((Q->ne[0] <= 64 && Q->ne[1] * ncols2 > 8)) {
++                return BEST_FATTN_KERNEL_MMA_F16;
++            }
++            if ((Q->ne[0] <= 128 && Q->ne[1] * ncols2 > 16)) {
++                return BEST_FATTN_KERNEL_MMA_F16;
++            }
++            if ((Q->ne[0] <= 256 && Q->ne[1] * ncols2 > 64)) {
++                return BEST_FATTN_KERNEL_MMA_F16;
++            }
++            if (Q->ne[0] > 256 && gqa_opt_applies && Q->ne[1] * ncols2 > 128) {
++                return BEST_FATTN_KERNEL_MMA_F16;
++            }
+         }
+     }
+ 
+     // AMD WMMA is faster than the tile kernel if the wide tiles with high arithmetic intensity can be utilized.
+     if ((amd_wmma_available(cc) && gqa_opt_applies && Q->ne[0] <= 256) && Q->ne[0] != 40 && Q->ne[0] != 72 &&
+             Q->ne[1] * ncols2 > (Q->ne[0] <= 128 ? 8 : 16)) {
+-        return BEST_FATTN_KERNEL_MMA_F16;
++        if (!export_lse) {
++            return BEST_FATTN_KERNEL_MMA_F16;
++        }
+     }
+ 
+     // If there are no tensor cores available, use the generic tile kernel:
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index ad7b83fb0..78fd3ab74 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -3074,6 +3074,11 @@ uint32_t llama_context::graph_max_nodes() const {
+         res += 32u*model.hparams.n_layer_all;
+     }
+ 
++    // Dual Chunk Attention: 3× FA + LSE merge / barriers per layer.
++    if (model.hparams.dca_enabled()) {
++        res = std::max(res, 24u * model.n_tensors());
++    }
++
+     // every sampler builds n_outputs_max_per_seq chains, see llm_graph_context::build_sampling
+     for (const auto & [seq_id, sampler] : sampling.samplers) {
+         res += llama_sampler_backend_n_nodes(sampler) * cparams.n_outputs_max_per_seq;

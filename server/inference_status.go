@@ -28,6 +28,7 @@ func (s *Server) inferenceStatus(ctx context.Context) api.InferenceStatus {
 		ggml.Active = snap.Active
 		ggml.Loaded = snap.Loaded
 		ggml.LoadsPaused = snap.LoadsPaused
+		ggml.LoadsPausedReasons = snap.LoadsPausedReasons
 		ggml.Loading = snap.Loading
 		ggml.LoadedModels = snap.LoadedModels
 		ggml.LoadedModelDetails = snap.LoadedModelDetails

@@ -23,7 +23,7 @@ Subject: [PATCH] ollama: ANE in-process dflash draft hook (B1-B7 lab)
 
 diff --git a/common/ane_draft_hook.cpp b/common/ane_draft_hook.cpp
 new file mode 100644
-index 0000000..c10d250
+index 000000000..c10d25061
 --- /dev/null
 +++ b/common/ane_draft_hook.cpp
 @@ -0,0 +1,7056 @@
@@ -7085,7 +7085,7 @@ index 0000000..c10d250
 +}
 diff --git a/common/ane_draft_hook.h b/common/ane_draft_hook.h
 new file mode 100644
-index 0000000..670c3cd
+index 000000000..670c3cdfe
 --- /dev/null
 +++ b/common/ane_draft_hook.h
 @@ -0,0 +1,64 @@
@@ -7155,7 +7155,7 @@ index 0000000..670c3cd
 +bool ane_dflash_fill_session_qkv_host_fp32(int oc_q, int oc_kv);
 diff --git a/common/ane_draft_session.h b/common/ane_draft_session.h
 new file mode 100644
-index 0000000..9746a05
+index 000000000..9746a0581
 --- /dev/null
 +++ b/common/ane_draft_session.h
 @@ -0,0 +1,148 @@
@@ -7309,7 +7309,7 @@ index 0000000..9746a05
 +#endif
 diff --git a/common/ane_draft_session.mm b/common/ane_draft_session.mm
 new file mode 100644
-index 0000000..3cf6f50
+index 000000000..3cf6f5038
 --- /dev/null
 +++ b/common/ane_draft_session.mm
 @@ -0,0 +1,4144 @@
@@ -11459,7 +11459,7 @@ index 0000000..3cf6f50
 +}
 diff --git a/common/ane_draft_session_stub.cpp b/common/ane_draft_session_stub.cpp
 new file mode 100644
-index 0000000..52c6f99
+index 000000000..52c6f9902
 --- /dev/null
 +++ b/common/ane_draft_session_stub.cpp
 @@ -0,0 +1,212 @@
@@ -11677,7 +11677,7 @@ index 0000000..52c6f99
 +}
 diff --git a/common/ane_iosurface_map.h b/common/ane_iosurface_map.h
 new file mode 100644
-index 0000000..8c0735b
+index 000000000..8c0735b77
 --- /dev/null
 +++ b/common/ane_iosurface_map.h
 @@ -0,0 +1,49 @@
@@ -11731,7 +11731,7 @@ index 0000000..8c0735b
 +    return IOSurfaceLookup(surfaceID);
 +}
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index 6252147..2b25fa7 100644
+index 35308bf3e..0dc311b4d 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
 @@ -18,6 +18,7 @@
@@ -11742,7 +11742,7 @@ index 6252147..2b25fa7 100644
  #include <limits>
  #include <stdexcept>
  #include <string>
-@@ -1695,6 +1696,41 @@ void llama_context::set_nextn_layer_offset(int32_t offset) {
+@@ -1696,6 +1697,41 @@ void llama_context::set_nextn_layer_offset(int32_t offset) {
      cparams.nextn_layer_offset = offset;
  }
  
@@ -11784,7 +11784,7 @@ index 6252147..2b25fa7 100644
  void llama_context::set_causal_attn(bool value) {
      LLAMA_LOG_DEBUG("%s: value = %d\n", __func__, value);
  
-@@ -4794,6 +4830,28 @@ float * llama_get_embeddings_layer_inp(llama_context * ctx, uint32_t lid) {
+@@ -4776,6 +4812,28 @@ float * llama_get_embeddings_layer_inp(llama_context * ctx, uint32_t lid) {
      return ctx->get_embeddings_layer_inp(lid);
  }
  
@@ -11814,7 +11814,7 @@ index 6252147..2b25fa7 100644
      return ctx->set_sampler(seq_id, smpl);
  }
 diff --git a/src/llama-context.h b/src/llama-context.h
-index 3e3921c..bb5bec5 100644
+index 3e3921c7d..bb5bec534 100644
 --- a/src/llama-context.h
 +++ b/src/llama-context.h
 @@ -137,6 +137,12 @@ struct llama_context {
@@ -11831,7 +11831,7 @@ index 3e3921c..bb5bec5 100644
  
      void set_adapters_lora(llama_adapter_lora ** adapters, size_t n_adapters, float * scales);
 diff --git a/src/llama-ext.h b/src/llama-ext.h
-index b8b7fba..e296448 100644
+index a77b2f409..add177e04 100644
 --- a/src/llama-ext.h
 +++ b/src/llama-ext.h
 @@ -150,6 +150,34 @@ LLAMA_API const char * llama_model_decision_label(const struct llama_model * mod

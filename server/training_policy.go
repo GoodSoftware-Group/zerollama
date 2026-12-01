@@ -57,7 +57,7 @@ func (s *Server) syncTrainingVRAMCoordination(ctx context.Context, block bool) {
 	s.trainingVRAMBlocked = block
 	runtimeclient.SetTrainingGPUBusy(ctx, block)
 	if block {
-		vram.ReleaseRuntimeVRAM(ctx)
+		vram.ReleaseRuntimeVRAMFor(ctx, pauseReasonTrainingGPU)
 		if s.sched != nil {
 			// WHY Forced: training must reclaim GPU even when /api/pin leases are active.
 			// Soft UnloadAllRunners would leave pinned ggml resident and training OOM loops.
@@ -104,8 +104,13 @@ func (s *Server) abortIfTrainingBusy(c *gin.Context) bool {
 	ctx := c.Request.Context()
 	s.syncTrainingVRAMCoordination(ctx, true)
 	s.syncRuntimeCoordinationAndPauses(ctx)
-	c.AbortWithStatusJSON(503, gin.H{
-		"error": "inference paused while training is using the GPU or a training model remains loaded; retry after training finishes or the model is unloaded",
-	})
+	msg := s.inferencePausedMessage()
+	body := gin.H{"error": msg}
+	if s.sched != nil {
+		if reasons := s.sched.LoadPauseReasons(); len(reasons) > 0 {
+			body["loads_paused_reasons"] = reasons
+		}
+	}
+	c.AbortWithStatusJSON(503, body)
 	return true
 }

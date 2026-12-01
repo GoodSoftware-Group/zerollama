@@ -51,6 +51,12 @@ func defaultRendererForFamily(m *Model) string {
 		// Flash/V3/V2 share the deepseek3 chat framing; passthrough {{ .Prompt }}
 		// otherwise yields gibberish on /api/chat.
 		return "deepseek3"
+	case "bailing_hybrid", "bailingmoev3forcausallm":
+		return "bailing"
+	case "raon1_mini", "raon1miniforcausallm":
+		return "raon"
+	case "inkling2_loop", "inkling2loopforconditionalgeneration":
+		return "inkling"
 	default:
 		if isGptOSSFamily(m.PrimaryFamily()) || isGptOSSFamily(m.Config.ModelFamily) {
 			return "harmony"

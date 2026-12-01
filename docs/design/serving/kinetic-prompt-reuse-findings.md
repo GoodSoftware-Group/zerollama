@@ -1,7 +1,7 @@
 # Prompt reuse — findings
 
 **Doc:** [kinetic-prompt-reuse.md](kinetic-prompt-reuse.md)
-**Quilt:** `llama/patches/` **0162–0186** on **b12557**. Vendor checkout `a520b5b` (186 commits past `b94959a6`). `LLAMA_CPP_VENDOR_HEAD` remains `6e18bf0`.
+**Quilt:** `llama/patches/` **0159–0183** on **b12847**. Vendor checkout `a8e8dc6b4` (184 commits past `e18d1b21`). `LLAMA_CPP_VENDOR_HEAD` is that checkout.
 
 ## What was measured
 
@@ -44,7 +44,7 @@ Nothing in this series has a tok/s delta. The comparison that was available is t
 
 14. **Do not add per-request `LLAMA_*` fields.** The policies are properties of the process. The one request-scoped switch is a forced miss. `ZEROLLAMA_WARM_HYSTERESIS` is the ggml runner victim policy and is a different knob.
 
-15. **`LLAMA_CPP_VENDOR_HEAD` stays `6e18bf0`.** That file is what `apply-patches` compares to `HEAD`. A stamp that matches an old checkout while new patch files exist is the signal to apply the missing files, not to skip them. The checkout that already has **0162–0186** is `a520b5b`. The count check (`commits past the tag` ≥ patch files) skips a second `git am` there. Promoting the stamp is an operator step after the in-tree mirror and the vendor checkout are that commit, not part of writing the patches.
+15. **`LLAMA_CPP_VENDOR_HEAD` is the patched checkout.** On the b12557 series the stamp stayed at `6e18bf0` so a checkout parked there would still receive **0162–0186**. The b12847 rebase promoted it to `a8e8dc6b4` once the vendor HEAD and the patch files were the same series. `apply-patches` still applies when the stamp matches but the patch count is higher than the commits past the tag.
 
 16. **The Python runtime launcher was left alone.** `runtime/runtime/worker/llama_server.py` already drops `cache_prompt` on `cache_reset`. It was not pointed at the new env vars. Two launchers with two policies is the current shape. Forcing every path onto llama-server was out of scope.
 

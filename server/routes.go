@@ -127,6 +127,9 @@ type Server struct {
 	requestLogger *inferenceRequestLogger
 	training      *trainingworker.Client
 	trainingDefer *trainingDeferQueue
+	// gpuJobsErr is why Start failed while ZEROLLAMA_GPU_JOBS is on. Video and music
+	// 503s repeat it. An empty string with a nil client means the flag is off.
+	gpuJobsErr string
 
 	// slurm queue client (SL2). slurmCLI is nil until the first submit; tests inject a fake.
 	slurmMu      sync.Mutex
@@ -137,11 +140,11 @@ type Server struct {
 	trainingVRAMMu      sync.Mutex
 	trainingVRAMBlocked bool
 
-	// videoExclusive* — job-scoped exclusive GPU lease for Wan /v1/videos (fulfillment +
-	// training VRAM block). WHY not request-scoped chat fulfillment: video is async
-	// run_script and must outlive the HTTP POST.
+	// videoExclusive* — job-scoped exclusive GPU lease for video and music run_script
+	// jobs (fulfillment + VRAM block). Map value is the surface label ("video", "music").
+	// WHY not request-scoped chat fulfillment: the child is async and must outlive the HTTP POST.
 	videoExclusiveMu      sync.Mutex
-	videoExclusiveJobs    map[string]struct{}
+	videoExclusiveJobs    map[string]string
 	videoExclusiveRelease func()
 
 	runtimeFifoMu     sync.RWMutex
@@ -2948,11 +2951,11 @@ func (s *Server) GenerateRoutes(rc *ollama.Registry) (http.Handler, error) {
 	r.GET("/v1/realtime", s.RealtimeHandler)
 	r.POST("/v1/audio/speech", middleware.SpeechMiddleware(), s.SpeechHandler)
 	r.GET("/v1/audio/voices", s.VoicesHandler)
-	r.POST("/v1/audio/generations", middleware.SpeechMiddleware(), s.MusicCreateHandler)
+	r.POST("/v1/audio/generations", s.mediaRejectLog("music"), middleware.SpeechMiddleware(), s.MusicCreateHandler)
 	r.GET("/v1/audio/generations/:id", s.MusicGetHandler)
 	r.GET("/v1/audio/generations/:id/content", s.MusicContentHandler)
 	// OpenAI-compatible async text-to-video (local Wan via training run_script queue)
-	r.POST("/v1/videos", middleware.VideoCreateMiddleware(), s.VideoCreateHandler)
+	r.POST("/v1/videos", s.mediaRejectLog("video"), middleware.VideoCreateMiddleware(), s.VideoCreateHandler)
 	r.GET("/v1/videos/:id", s.VideoGetHandler)
 	r.GET("/v1/videos/:id/content", s.VideoContentHandler)
 	r.DELETE("/v1/videos/:id", s.VideoDeleteHandler)
@@ -3096,6 +3099,7 @@ func Serve(listeners ...net.Listener) error {
 			}
 		}
 		if tw, terr := trainingworker.Start(ctx, sched); terr != nil {
+			s.gpuJobsErr = terr.Error()
 			slog.Warn("GPU job worker not started", "error", terr)
 		} else {
 			s.training = tw
@@ -3224,7 +3228,7 @@ func Serve(listeners ...net.Listener) error {
 			exitProcess(1)
 		}()
 
-		sched.ResumeLoads()
+		sched.ResumeLoads(pauseReasonShutdown)
 		shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
 		if err := srvr.Shutdown(shutCtx); err != nil {
 			slog.Warn("HTTP shutdown timed out, forcing close", "error", err)

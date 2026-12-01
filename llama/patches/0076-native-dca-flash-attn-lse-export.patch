@@ -4,7 +4,7 @@ Date: Thu, 30 Jul 2026 18:08:53 -0700
 Subject: [PATCH] native dca flash attn lse export
 
 ---
- ggml/include/ggml.h                  | 10 +++++
+ ggml/include/ggml.h                  | 11 +++++
  ggml/src/ggml-cpu/ops.cpp            |  7 +++
  ggml/src/ggml-cuda/fattn-common.cuh  | 66 +++++++++++++++++++++++++---
  ggml/src/ggml-cuda/fattn-mma-f16.cuh | 50 +++++++++++++++++++--
@@ -12,17 +12,18 @@ Subject: [PATCH] native dca flash attn lse export
  ggml/src/ggml-cuda/fattn-vec.cuh     |  2 +-
  ggml/src/ggml-cuda/ggml-cuda.cu      |  8 ++++
  ggml/src/ggml.c                      | 25 +++++++++++
- 8 files changed, 159 insertions(+), 11 deletions(-)
+ 8 files changed, 160 insertions(+), 11 deletions(-)
 
 diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
-index 78487a9..fba4a92 100644
+index d675e9dfa..825b2f07c 100644
 --- a/ggml/include/ggml.h
 +++ b/ggml/include/ggml.h
-@@ -2296,6 +2296,16 @@ extern "C" {
-             struct ggml_tensor * a,
-             struct ggml_tensor * sinks);
+@@ -2339,6 +2339,17 @@ extern "C" {
+             struct ggml_tensor * table,
+             struct ggml_tensor * indices);
  
 +    // Attach F32 LSE output tensor to FLASH_ATTN_EXT.
++    // Stored on src[8]. src[4] is sinks, src[5] is kv_rows, src[6]/src[7] are indexed bias.
 +    // Shape must be [1, n_tokens, n_head, n_stream] (matches CUDA meta→LSE write order).
 +    // FA dst is [head_dim, n_head, n_tokens, n_stream]; permute LSE to [1,n_head,n_tokens,n_stream] for broadcast.
 +    GGML_API void ggml_flash_attn_ext_set_lse(
@@ -34,17 +35,17 @@ index 78487a9..fba4a92 100644
 +
      // TODO: needs to be adapted to ggml_flash_attn_ext
      GGML_API struct ggml_tensor * ggml_flash_attn_back(
-            struct ggml_context * ctx,
+             struct ggml_context * ctx,
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index bbc3d5f..95be7c1 100644
+index 78681b9eb..1e758df11 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
-@@ -9469,6 +9469,13 @@ static void ggml_flash_attn_ext_reduce_partials(
+@@ -9605,6 +9605,13 @@ static void ggml_flash_attn_ext_reduce_partials(
              const float S_inv = 1.0f / S_final;
              ggml_vec_scale_f32(DV, VKQ_final, S_inv);
          }
 +
-+        const ggml_tensor * lse = dst->src[5];
++        const ggml_tensor * lse = dst->src[8];
 +        if (lse) {
 +            float * lse_row = (float *) ((char *) lse->data + q_head*lse->nb[1]);
 +            *lse_row = M_final + logf(fmaxf(S_final, 1e-20f));
@@ -54,10 +55,10 @@ index bbc3d5f..95be7c1 100644
          memcpy((char *) dst->data + (0*ne2*ne1 + q_head + 0*ne1)*nb1, VKQ_final, nb1);
      }
 diff --git a/ggml/src/ggml-cuda/fattn-common.cuh b/ggml/src/ggml-cuda/fattn-common.cuh
-index 38e709f..31593d4 100644
+index c2b4d1714..ad8d22a11 100644
 --- a/ggml/src/ggml-cuda/fattn-common.cuh
 +++ b/ggml/src/ggml-cuda/fattn-common.cuh
-@@ -1100,7 +1100,8 @@ __launch_bounds__(D, 1)
+@@ -1377,7 +1377,8 @@ __launch_bounds__(D, 1)
  static __global__ void flash_attn_combine_results(
          const float  * VKQ_parts_ptr,
          const float2 * VKQ_meta_ptr,
@@ -67,10 +68,10 @@ index 38e709f..31593d4 100644
          const int parallel_blocks) {
      ggml_cuda_pdl_lc();
      const float  * GGML_CUDA_RESTRICT VKQ_parts = VKQ_parts_ptr;
-@@ -1151,6 +1152,27 @@ static __global__ void flash_attn_combine_results(
+@@ -1428,6 +1429,27 @@ static __global__ void flash_attn_combine_results(
      }
  
-     dst[tid] = VKQ_numerator / VKQ_denominator;
+     dst[tid] = fattn_normalize(VKQ_numerator, VKQ_denominator);
 +
 +    if (tid == 0 && dst_lse_ptr != nullptr) {
 +        const int lse_idx = sequence*ne02*ne01 + head*ne01 + col;
@@ -94,18 +95,18 @@ index 38e709f..31593d4 100644
 +    lse_ptr[lse_idx] = m.x + logf(fmaxf(m.y, 1e-20f));
  }
  
- template <int DV, int ncols1, int ncols2>
-@@ -1177,6 +1199,9 @@ void launch_fattn(
+ template <int DV, int ncols1, int ncols2, typename T_K_stride, typename T_V_stride>
+@@ -1459,6 +1481,9 @@ void launch_fattn(
  
      ggml_tensor * KQV = dst;
  
-+    const bool export_lse = KQV->src[5] != nullptr;
-+    float    * lse_out    = export_lse ? (float *) KQV->src[5]->data : nullptr;
++    const bool export_lse = KQV->src[8] != nullptr;
++    float    * lse_out    = export_lse ? (float *) KQV->src[8]->data : nullptr;
 +
      GGML_ASSERT(Q->type == GGML_TYPE_F32);
      GGML_ASSERT(KQV->type == GGML_TYPE_F32);
  
-@@ -1350,7 +1375,11 @@ void launch_fattn(
+@@ -1642,7 +1667,11 @@ void launch_fattn(
          };
  
          const int  max_blocks   = max_blocks_per_sm*nsm;
@@ -118,7 +119,7 @@ index 38e709f..31593d4 100644
  
          blocks_num.x = ntiles_dst;
          blocks_num.y = 1;
-@@ -1372,7 +1401,9 @@ void launch_fattn(
+@@ -1664,7 +1693,9 @@ void launch_fattn(
              blocks_num.x = nblocks_stream_k;
          }
  
@@ -129,7 +130,7 @@ index 38e709f..31593d4 100644
              dst_tmp_meta.alloc((size_t(blocks_num.x) * ncols * (2 + DV/2)));
          }
      } else {
-@@ -1408,9 +1439,20 @@ void launch_fattn(
+@@ -1700,9 +1731,20 @@ void launch_fattn(
          if (parallel_blocks > 1) {
              dst_tmp.alloc(parallel_blocks*ggml_nelements(KQV));
              dst_tmp_meta.alloc(parallel_blocks*ggml_nrows(KQV));
@@ -150,16 +151,16 @@ index 38e709f..31593d4 100644
      float scale         = 1.0f;
      float max_bias      = 0.0f;
      float logit_softcap = 0.0f;
-@@ -1443,7 +1485,7 @@ void launch_fattn(
-         sinks ? ((const char *) sinks->data) : nullptr,
+@@ -1735,7 +1777,7 @@ void launch_fattn(
+         sinks ? ((const float *) sinks->data) : nullptr,
          KV_max.ptr,
          kv_rows ? (const int *) kv_rows->data : nullptr,
 -        !stream_k && parallel_blocks > 1 ? dst_tmp.ptr : (float *) KQV->data, dst_tmp_meta.ptr,
 +        !stream_k && parallel_blocks > 1 ? dst_tmp.ptr : (float *) KQV->data, dst_meta_ptr,
          scale, max_bias, m0, m1, n_head_log2, logit_softcap,
-         Q->ne[0], ne01,     Q->ne[2], Q->ne[3], Q->nb[1], Q->nb[2], Q->nb[3],
-         K->ne[0], n_kv, K->ne[2], K->ne[3], nb11, nb12, nb13,
-@@ -1489,6 +1531,14 @@ void launch_fattn(
+         Q->ne[0], ne01, Q->ne[2], Q->ne[3],
+         int32_t(Q->nb[1] / sizeof(float2)), int32_t(Q->nb[2] / sizeof(float2)), int32_t(Q->nb[3] / sizeof(float2)),
+@@ -1790,6 +1832,14 @@ void launch_fattn(
                   Q->ne[1], Q->ne[2], gqa_ratio, total_work,
                   fd_k_j_z_ne12, fd_k_j_z, fd_k_j, fd_k);
          }
@@ -174,7 +175,7 @@ index 38e709f..31593d4 100644
      } else if (parallel_blocks > 1) {
          const dim3 block_dim_combine(DV, 1, 1);
          const dim3 blocks_num_combine(Q->ne[1], Q->ne[2], Q->ne[3]);
-@@ -1496,7 +1546,13 @@ void launch_fattn(
+@@ -1797,7 +1847,13 @@ void launch_fattn(
  
          const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(blocks_num_combine, block_dim_combine, nbytes_shared_combine, main_stream);
          ggml_cuda_kernel_launch(flash_attn_combine_results<DV>, launch_params,
@@ -190,10 +191,10 @@ index 38e709f..31593d4 100644
      CUDA_CHECK(cudaGetLastError());
  }
 diff --git a/ggml/src/ggml-cuda/fattn-mma-f16.cuh b/ggml/src/ggml-cuda/fattn-mma-f16.cuh
-index 2213d61..349c2fa 100644
+index c20b82ec7..bd46046d8 100644
 --- a/ggml/src/ggml-cuda/fattn-mma-f16.cuh
 +++ b/ggml/src/ggml-cuda/fattn-mma-f16.cuh
-@@ -1313,6 +1313,8 @@ static __device__ __forceinline__ void flash_attn_ext_f16_process_tile(
+@@ -1211,6 +1211,8 @@ static __device__ __forceinline__ void flash_attn_ext_f16_process_tile(
          const int stride_K,
          const int stride_V,
          const int stride_mask,
@@ -202,7 +203,7 @@ index 2213d61..349c2fa 100644
          const int jt,
          const int zt_gqa,
          const int kb0_start,
-@@ -1949,11 +1951,48 @@ static __device__ __forceinline__ void flash_attn_ext_f16_process_tile(
+@@ -1854,11 +1856,48 @@ static __device__ __forceinline__ void flash_attn_ext_f16_process_tile(
              __syncthreads();
          }
      }
@@ -252,38 +253,38 @@ index 2213d61..349c2fa 100644
      NO_DEVICE_CODE;
  #endif // defined(VOLTA_MMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE) || defined(AMD_MFMA_AVAILABLE)
  }
-@@ -2128,12 +2167,14 @@ static __global__ void flash_attn_ext_f16(
+@@ -2033,12 +2072,14 @@ static __global__ void flash_attn_ext_f16(
              constexpr bool needs_fixup = false; // CUDA block is working on an entire tile.
-             flash_attn_ext_f16_process_tile<DKQ, DV, ncols1, ncols2, nwarps, use_logit_softcap, V_is_K_view, use_sparse, needs_fixup, is_fixup>
+             flash_attn_ext_f16_process_tile<DKQ, DV, ncols1, ncols2, nwarps, use_logit_softcap, V_is_K_view, use_sparse, needs_fixup, is_fixup, T_K, T_V>
                  (Q_f2, K_h2, V_h2, mask_h, indices, sinks_f, dstk, dst_meta, scale, slope, logit_softcap,
--                 ne01, ne02, gqa_ratio, ne11, stride_Q1, stride_Q2, stride_K, stride_V, stride_mask, jt, zt_gqa, kb0_rot, kb0_rot + kb0_stop - kb0_start, kb0_max);
-+                 ne01, ne02, gqa_ratio, ne11, stride_Q1, stride_Q2, stride_K, stride_V, stride_mask,
+-                 ne01, ne02, gqa_ratio, ne11, s01, s02, s11, stride_V, s31, jt, zt_gqa, kb0_rot, kb0_rot + kb0_stop - kb0_start, kb0_max);
++                 ne01, ne02, gqa_ratio, ne11, s01, s02, s11, stride_V, s31,
 +                 sequence, zt_Q, jt, zt_gqa, kb0_rot, kb0_rot + kb0_stop - kb0_start, kb0_max);
          } else {
              constexpr bool needs_fixup = true; // CUDA block is missing the beginning of a tile.
-             flash_attn_ext_f16_process_tile<DKQ, DV, ncols1, ncols2, nwarps, use_logit_softcap, V_is_K_view, use_sparse, needs_fixup, is_fixup>
+             flash_attn_ext_f16_process_tile<DKQ, DV, ncols1, ncols2, nwarps, use_logit_softcap, V_is_K_view, use_sparse, needs_fixup, is_fixup, T_K, T_V>
                  (Q_f2, K_h2, V_h2, mask_h, indices, sinks_f, dstk, dst_meta, scale, slope, logit_softcap,
--                 ne01, ne02, gqa_ratio, ne11, stride_Q1, stride_Q2, stride_K, stride_V, stride_mask, jt, zt_gqa, kb0_rot, kb0_rot + kb0_stop - kb0_start, kb0_max);
-+                 ne01, ne02, gqa_ratio, ne11, stride_Q1, stride_Q2, stride_K, stride_V, stride_mask,
+-                 ne01, ne02, gqa_ratio, ne11, s01, s02, s11, stride_V, s31, jt, zt_gqa, kb0_rot, kb0_rot + kb0_stop - kb0_start, kb0_max);
++                 ne01, ne02, gqa_ratio, ne11, s01, s02, s11, stride_V, s31,
 +                 sequence, zt_Q, jt, zt_gqa, kb0_rot, kb0_rot + kb0_stop - kb0_start, kb0_max);
          }
  
          kbc += iter_k;
-@@ -2181,7 +2222,8 @@ static __global__ void flash_attn_ext_f16(
+@@ -2086,7 +2127,8 @@ static __global__ void flash_attn_ext_f16(
      constexpr bool needs_fixup = false;
-     flash_attn_ext_f16_process_tile<DKQ, DV, ncols1, ncols2, nwarps, use_logit_softcap, V_is_K_view, use_sparse, needs_fixup, is_fixup>
+     flash_attn_ext_f16_process_tile<DKQ, DV, ncols1, ncols2, nwarps, use_logit_softcap, V_is_K_view, use_sparse, needs_fixup, is_fixup, T_K, T_V>
          (Q_f2, K_h2, V_h2, mask_h, indices, sinks_f, dstk, dst_meta, scale, slope, logit_softcap,
--         ne01, ne02, gqa_ratio, ne11, stride_Q1, stride_Q2, stride_K, stride_V, stride_mask, jt, zt_gqa, kb0_rot, kb0_rot + kb0_stop - kb0_start, kb0_max);
-+         ne01, ne02, gqa_ratio, ne11, stride_Q1, stride_Q2, stride_K, stride_V, stride_mask,
+-         ne01, ne02, gqa_ratio, ne11, s01, s02, s11, stride_V, s31, jt, zt_gqa, kb0_rot, kb0_rot + kb0_stop - kb0_start, kb0_max);
++         ne01, ne02, gqa_ratio, ne11, s01, s02, s11, stride_V, s31,
 +         sequence, zt_Q, jt, zt_gqa, kb0_rot, kb0_rot + kb0_stop - kb0_start, kb0_max);
  #else
      GGML_UNUSED_VARS(Q_ptr, K_ptr, V_ptr, mask_ptr, sinks_ptr, KV_max_ptr, KV_rows_ptr, dst_ptr, dst_meta_ptr, scale,
          max_bias, m0, m1, n_head_log2, logit_softcap,
 diff --git a/ggml/src/ggml-cuda/fattn-tile.cuh b/ggml/src/ggml-cuda/fattn-tile.cuh
-index 177b2f0..986614f 100644
+index 2b962552b..24cc1aa49 100644
 --- a/ggml/src/ggml-cuda/fattn-tile.cuh
 +++ b/ggml/src/ggml-cuda/fattn-tile.cuh
-@@ -1129,7 +1129,7 @@ static __global__ void flash_attn_tile(
+@@ -1045,7 +1045,7 @@ static __global__ void flash_attn_tile(
          }
  #endif // FAST_FP16_AVAILABLE
  
@@ -293,10 +294,10 @@ index 177b2f0..986614f 100644
          }
      }
 diff --git a/ggml/src/ggml-cuda/fattn-vec.cuh b/ggml/src/ggml-cuda/fattn-vec.cuh
-index 4bcd747..74bc649 100644
+index 9a8ac63e1..a67adec12 100644
 --- a/ggml/src/ggml-cuda/fattn-vec.cuh
 +++ b/ggml/src/ggml-cuda/fattn-vec.cuh
-@@ -533,7 +533,7 @@ static __global__ void flash_attn_ext_vec(
+@@ -547,7 +547,7 @@ static __global__ void flash_attn_ext_vec(
  
      }
  
@@ -306,15 +307,15 @@ index 4bcd747..74bc649 100644
      }
  #else
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index a10fe29..270479c 100644
+index 336e6fb7c..90fcd702a 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -3379,6 +3379,14 @@ static bool ggml_cuda_graph_check_compability(ggml_cgraph * cgraph) {
+@@ -3160,6 +3160,14 @@ static bool ggml_cuda_graph_check_compability(ggml_cgraph * cgraph) {
              }
          }
  
 +        // Dual Chunk Attention: FA with LSE export — disable CUDA graphs (masks/topology vary with chunk index)
-+        if (node->op == GGML_OP_FLASH_ATTN_EXT && node->src[5] != nullptr) {
++        if (node->op == GGML_OP_FLASH_ATTN_EXT && node->src[8] != nullptr) {
 +            use_cuda_graph = false;
 +#ifndef NDEBUG
 +            GGML_LOG_DEBUG("%s: disabling CUDA graphs due to DCA flash-attn LSE export\n", __func__);
@@ -325,18 +326,18 @@ index a10fe29..270479c 100644
              break;
          }
 diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
-index 15a9494..f6a9139 100644
+index ad4fcc4a2..030796471 100644
 --- a/ggml/src/ggml.c
 +++ b/ggml/src/ggml.c
-@@ -5612,6 +5612,31 @@ void ggml_flash_attn_ext_add_sinks(
-     a->src[4] = sinks;
+@@ -5757,6 +5757,31 @@ void ggml_flash_attn_ext_add_indexed_bias(
+     GGML_ASSERT(ggml_validate_flash_attn_ext_indexed_bias(a));
  }
  
 +void ggml_flash_attn_ext_set_lse(
 +        struct ggml_tensor * a,
 +        struct ggml_tensor * lse) {
 +    if (!lse) {
-+        a->src[5] = NULL;
++        a->src[8] = NULL;
 +        return;
 +    }
 +
@@ -347,14 +348,14 @@ index 15a9494..f6a9139 100644
 +    GGML_ASSERT(lse->ne[2] == a->ne[1]);
 +    GGML_ASSERT(lse->ne[3] == a->ne[3]);
 +
-+    a->src[5] = lse;
++    a->src[8] = lse;
 +}
 +
 +struct ggml_tensor * ggml_flash_attn_ext_get_lse(
 +        const struct ggml_tensor * a) {
 +    GGML_ASSERT(a->op == GGML_OP_FLASH_ATTN_EXT);
 +
-+    return a->src[5];
++    return a->src[8];
 +}
 +
  // ggml_flash_attn_back

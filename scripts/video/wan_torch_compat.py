@@ -97,6 +97,24 @@ def _path_may_shadow_cudnn(entry: str) -> bool:
     return False
 
 
+def _path_shadows_bundled_mlx(entry: str) -> bool:
+    """True for zerollama's shipped libmlx (build/.../mlx_metal_*).
+
+    Media venvs (mlx-audio, ltx-mlx) link the pip/uv mlx. Inheriting serve's
+    DYLD entry loads the fork dylib first and the import dies with a missing
+    symbol (get_arch_list). The in-process image runner wants that dylib;
+    external venv children must not see it.
+    """
+    p = entry.strip().replace("\\", "/")
+    if not p:
+        return False
+    if "mlx_metal" in p:
+        return True
+    if "/lib/ollama/" in p and "mlx" in p.lower():
+        return True
+    return False
+
+
 def _path_is_foreign_torch_lib(entry: str, keep: str) -> bool:
     """True for another venv's site-packages/torch/lib (common DYLD clash on Darwin)."""
     p = entry.strip()
@@ -125,9 +143,16 @@ def _sanitize_dylib_path(
     filtered = [
         p
         for p in parts
-        if not _path_may_shadow_cudnn(p) and not _path_is_foreign_torch_lib(p, torch_lib)
+        if not _path_may_shadow_cudnn(p)
+        and not _path_is_foreign_torch_lib(p, torch_lib)
+        and not _path_shadows_bundled_mlx(p)
     ]
-    target[key] = ":".join([torch_lib, *filtered]) if filtered else torch_lib
+    if torch_lib:
+        target[key] = ":".join([torch_lib, *filtered]) if filtered else torch_lib
+    elif filtered:
+        target[key] = ":".join(filtered)
+    else:
+        target.pop(key, None)
 
 
 def sanitize_ld_library_path_for_pytorch(
@@ -138,15 +163,16 @@ def sanitize_ld_library_path_for_pytorch(
     """Prepend torch/lib and drop entries that shadow bundled libs.
 
     Why: zerollama serve sets LD_LIBRARY_PATH / DYLD_LIBRARY_PATH for ggml and
-    embeds .venv-training torch. Wan's venv child must not load that older
+    embeds .venv-training torch, and also prepends build/.../mlx_metal_*/ so the
+    in-process runner finds libmlx. Wan's venv child must not load that older
     ``libtorch`` (macOS symptom: ``ImportError: cannot import name
-    '_is_kineto_stopped'``). Linux also needs hostlibs/cuDNN filtering.
+    '_is_kineto_stopped'``). Music and ltx-mlx have no torch/lib, so the old
+    early return left the product libmlx on DYLD and their mlx extension
+    dlopen'd the wrong dylib. Linux also needs hostlibs/cuDNN filtering.
     """
     target = env if env is not None else os.environ
     torch_lib_path = torch_bundled_lib_dir(python=python)
-    if torch_lib_path is None:
-        return target
-    prefix = str(torch_lib_path)
+    prefix = str(torch_lib_path) if torch_lib_path is not None else ""
     _sanitize_dylib_path(target, "LD_LIBRARY_PATH", torch_lib=prefix)
     # Darwin: serve embeds training torch into DYLD_*; that must not win.
     _sanitize_dylib_path(target, "DYLD_LIBRARY_PATH", torch_lib=prefix)

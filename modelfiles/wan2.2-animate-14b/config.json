@@ -1,0 +1,23 @@
+{
+  "capabilities": ["video_gen"],
+  "modality_backends": { "video_generation": "wan" },
+  "video_generation": {
+    "runner": "wan-cli",
+    "profile": "wan2.2-animate-14b",
+    "vram_tier": "24g",
+    "size": "1280x720",
+    "frames": 77,
+    "steps": 20,
+    "precision": "bf16",
+    "quant": "none",
+    "timeout_sec": 7200
+  },
+  "backend_paths": {
+    "wan_repo": "~/.zerollama/third_party/wan/Wan2.2",
+    "wan_ckpt_dir": "~/.zerollama/third_party/wan/Wan2.2-Animate-14B",
+    "wan_venv": "~/.zerollama/third_party/wan/venv"
+  },
+  "architecture": "amd64",
+  "os": "linux",
+  "rootfs": { "type": "layers", "diff_ids": [] }
+}

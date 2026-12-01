@@ -24,7 +24,7 @@ Subject: [PATCH] chore: stage ollama compat + kv-ext for vendor
 
 diff --git a/include/llama-kv-ext.h b/include/llama-kv-ext.h
 new file mode 100644
-index 0000000..32705a3
+index 000000000..32705a314
 --- /dev/null
 +++ b/include/llama-kv-ext.h
 @@ -0,0 +1,245 @@
@@ -274,7 +274,7 @@ index 0000000..32705a3
 +#endif
 +
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index 426c487..723261c 100644
+index 426c48741..723261c36 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
 @@ -33,6 +33,7 @@ set(LLAMA_CORE_SOURCES
@@ -312,7 +312,7 @@ index 426c487..723261c 100644
 +# zerollama Phase 15 v47: external buffer alias probe + validate (no tensor mutation)
 +target_compile_definitions(llama PRIVATE LLAMA_KV_EXT_EXTERNAL_ALIAS=1)
 diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
-index 5dd0e5f..ef1b712 100644
+index c0166d30b..bcbd7fce3 100644
 --- a/src/llama-kv-cache.cpp
 +++ b/src/llama-kv-cache.cpp
 @@ -80,9 +80,11 @@ llama_kv_cache::llama_kv_cache(
@@ -329,7 +329,7 @@ index 5dd0e5f..ef1b712 100644
      other(static_cast<llama_kv_cache *>(mem_other)),
      v_cells_impl(other ? other->v_cells_impl : std::make_shared<llama_kv_cells_vec>()),
 diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
-index 1b40f6f..c7dcc01 100644
+index acff46e19..666d4c586 100644
 --- a/src/llama-kv-cache.h
 +++ b/src/llama-kv-cache.h
 @@ -93,9 +93,6 @@ public:
@@ -379,7 +379,7 @@ index 1b40f6f..c7dcc01 100644
  
      const llama_kv_cells & get_cells(llama_seq_id seq_id) const;
  
-@@ -339,6 +347,24 @@ private:
+@@ -348,6 +356,24 @@ private:
  
      std::vector<kv_layer> layers;
  
@@ -406,7 +406,7 @@ index 1b40f6f..c7dcc01 100644
  
 diff --git a/src/llama-memory-kv-ext.cpp b/src/llama-memory-kv-ext.cpp
 new file mode 100644
-index 0000000..d4bef15
+index 000000000..d4bef15b4
 --- /dev/null
 +++ b/src/llama-memory-kv-ext.cpp
 @@ -0,0 +1,553 @@
@@ -965,7 +965,7 @@ index 0000000..d4bef15
 +}
 diff --git a/src/ollama-compat/llama-ollama-compat-util.cpp b/src/ollama-compat/llama-ollama-compat-util.cpp
 new file mode 120000
-index 0000000..916a18f
+index 000000000..916a18ff8
 --- /dev/null
 +++ b/src/ollama-compat/llama-ollama-compat-util.cpp
 @@ -0,0 +1 @@
@@ -973,7 +973,7 @@ index 0000000..916a18f
 \ No newline at end of file
 diff --git a/src/ollama-compat/llama-ollama-compat-util.h b/src/ollama-compat/llama-ollama-compat-util.h
 new file mode 120000
-index 0000000..74c23f9
+index 000000000..74c23f92d
 --- /dev/null
 +++ b/src/ollama-compat/llama-ollama-compat-util.h
 @@ -0,0 +1 @@
@@ -981,7 +981,7 @@ index 0000000..74c23f9
 \ No newline at end of file
 diff --git a/src/ollama-compat/llama-ollama-compat.cpp b/src/ollama-compat/llama-ollama-compat.cpp
 new file mode 120000
-index 0000000..9af5aa2
+index 000000000..9af5aa24f
 --- /dev/null
 +++ b/src/ollama-compat/llama-ollama-compat.cpp
 @@ -0,0 +1 @@
@@ -989,17 +989,17 @@ index 0000000..9af5aa2
 \ No newline at end of file
 diff --git a/src/ollama-compat/llama-ollama-compat.h b/src/ollama-compat/llama-ollama-compat.h
 new file mode 120000
-index 0000000..05760aa
+index 000000000..05760aa00
 --- /dev/null
 +++ b/src/ollama-compat/llama-ollama-compat.h
 @@ -0,0 +1 @@
 +/Users/user1/Sites/inference/zerollama/llama/compat/llama-ollama-compat.h
 \ No newline at end of file
 diff --git a/tools/mtmd/CMakeLists.txt b/tools/mtmd/CMakeLists.txt
-index 9c37d60..628ab33 100644
+index 273c5148f..9a9d87d31 100644
 --- a/tools/mtmd/CMakeLists.txt
 +++ b/tools/mtmd/CMakeLists.txt
-@@ -126,6 +126,10 @@ set_source_files_properties(${MTMD_CORE_SOURCES}
+@@ -128,6 +128,10 @@ set_source_files_properties(${MTMD_CORE_SOURCES}
  target_link_libraries     (mtmd PUBLIC ggml llama)
  target_link_libraries     (mtmd PRIVATE Threads::Threads vendor::hash vendor::miniaudio vendor::stb vendor::sheredom)
  target_include_directories(mtmd PUBLIC  .)

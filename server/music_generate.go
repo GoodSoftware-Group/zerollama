@@ -55,7 +55,7 @@ func (s *Server) MusicCreateHandler(c *gin.Context) {
 
 func (s *Server) queueMusic3(c *gin.Context, req openai.SpeechCreateRequest) {
 	if s.training == nil {
-		c.JSON(http.StatusServiceUnavailable, openai.NewError(http.StatusServiceUnavailable, "music generation requires ZEROLLAMA_GPU_JOBS=true (embedded GPU job worker; alias OLLAMA_TRAINING)"))
+		c.JSON(http.StatusServiceUnavailable, openai.NewError(http.StatusServiceUnavailable, s.gpuJobsUnavailable("music generation")))
 		return
 	}
 
@@ -134,7 +134,7 @@ func (s *Server) queueMusic3(c *gin.Context, req openai.SpeechCreateRequest) {
 	}
 	// Same as Wan: Metal/UMA music must not share the GPU with chat reloads.
 	if !res.Queued {
-		s.acquireVideoExclusiveGPU(c.Request.Context(), res.JobID)
+		s.acquireMediaExclusiveGPU(c.Request.Context(), "music", res.JobID)
 	}
 	c.JSON(http.StatusAccepted, openai.AudioGenerationFromSubmit(res.JobID, req.Model, res.Queued, createdAt.Unix()))
 }
@@ -142,7 +142,7 @@ func (s *Server) queueMusic3(c *gin.Context, req openai.SpeechCreateRequest) {
 // MusicGetHandler returns GET /v1/audio/generations/:id
 func (s *Server) MusicGetHandler(c *gin.Context) {
 	if s.training == nil {
-		c.JSON(http.StatusServiceUnavailable, openai.NewError(http.StatusServiceUnavailable, "music generation requires ZEROLLAMA_GPU_JOBS=true (alias OLLAMA_TRAINING)"))
+		c.JSON(http.StatusServiceUnavailable, openai.NewError(http.StatusServiceUnavailable, s.gpuJobsUnavailable("music generation")))
 		return
 	}
 	id := c.Param("id")
@@ -176,7 +176,7 @@ func (s *Server) MusicGetHandler(c *gin.Context) {
 // MusicContentHandler streams GET /v1/audio/generations/:id/content (audio/wav).
 func (s *Server) MusicContentHandler(c *gin.Context) {
 	if s.training == nil {
-		c.JSON(http.StatusServiceUnavailable, openai.NewError(http.StatusServiceUnavailable, "music generation requires ZEROLLAMA_GPU_JOBS=true (alias OLLAMA_TRAINING)"))
+		c.JSON(http.StatusServiceUnavailable, openai.NewError(http.StatusServiceUnavailable, s.gpuJobsUnavailable("music generation")))
 		return
 	}
 	id := c.Param("id")

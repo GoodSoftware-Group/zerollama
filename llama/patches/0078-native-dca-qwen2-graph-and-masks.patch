@@ -14,10 +14,10 @@ Subject: [PATCH] native dca qwen2 graph and masks
  create mode 100644 src/llama-graph.cpp.rej
 
 diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
-index 01d5a6b..96608f5 100644
+index 499c832ae..e415552f8 100644
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
-@@ -707,6 +707,69 @@ bool llm_graph_input_attn_kv::can_reuse(const llm_graph_params & params) {
+@@ -735,6 +735,69 @@ bool llm_graph_input_attn_kv::can_reuse(const llm_graph_params & params) {
      return res;
  }
  
@@ -87,8 +87,8 @@ index 01d5a6b..96608f5 100644
  void llm_graph_input_attn_k::set_input(const llama_ubatch * ubatch) {
      mctx->set_input_k_idxs(self_k_idxs, ubatch);
  
-@@ -3512,6 +3575,191 @@ static ggml_tensor * build_attn_scale_kv_output(
-     return cur;
+@@ -3516,6 +3579,191 @@ static void build_attn_scale_kv_inputs(
+     }
  }
  
 +llm_graph_input_attn_kv_dca * llm_graph_context::build_attn_inp_kv_dca() const {
@@ -281,7 +281,7 @@ index 01d5a6b..96608f5 100644
          ggml_tensor * wo,
 diff --git a/src/llama-graph.cpp.rej b/src/llama-graph.cpp.rej
 new file mode 100644
-index 0000000..bdcbb25
+index 000000000..bdcbb25e2
 --- /dev/null
 +++ b/src/llama-graph.cpp.rej
 @@ -0,0 +1,9 @@
@@ -295,10 +295,10 @@ index 0000000..bdcbb25
 + 
 + #include "llama-kv-cache.h"
 diff --git a/src/llama-graph.h b/src/llama-graph.h
-index b5956ea..661fd59 100644
+index 4a1d497b7..22864bf64 100644
 --- a/src/llama-graph.h
 +++ b/src/llama-graph.h
-@@ -412,6 +412,53 @@ public:
+@@ -431,6 +431,53 @@ public:
      const llama_kv_cache_context * mctx;
  };
  
@@ -352,7 +352,7 @@ index b5956ea..661fd59 100644
  // V-less input for the KV cache
  // ref: https://github.com/ggml-org/llama.cpp/pull/19067
  class llm_graph_input_attn_k : public llm_graph_input_i {
-@@ -1363,6 +1410,8 @@ struct llm_graph_context {
+@@ -1380,6 +1427,8 @@ struct llm_graph_context {
  
      llm_graph_input_attn_kv * build_attn_inp_kv() const;
  
@@ -361,7 +361,7 @@ index b5956ea..661fd59 100644
      ggml_tensor * build_attn(
              llm_graph_input_attn_kv * inp,
              ggml_tensor * wo,
-@@ -1377,6 +1426,22 @@ struct llm_graph_context {
+@@ -1393,6 +1442,22 @@ struct llm_graph_context {
                    float   kq_scale,
                      int   il) const;
  
@@ -385,7 +385,7 @@ index b5956ea..661fd59 100644
  
      ggml_tensor * build_attn(
 diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
-index e5adeca..bdcfd00 100644
+index a12d60f6b..44a275fbd 100644
 --- a/src/llama-kv-cache.cpp
 +++ b/src/llama-kv-cache.cpp
 @@ -1,5 +1,6 @@
@@ -403,7 +403,7 @@ index e5adeca..bdcfd00 100644
  #include <unordered_map>
  #include <vector>
  
-@@ -2439,6 +2441,72 @@ void llama_kv_cache::set_input_attn_mask(const llm_attn_mask & attn_mask, const
+@@ -2432,6 +2434,72 @@ void llama_kv_cache::set_input_attn_mask(const llm_attn_mask & attn_mask, const
      }
  }
  
@@ -476,7 +476,7 @@ index e5adeca..bdcfd00 100644
  void llama_kv_cache::set_input_pos_bucket(ggml_tensor * dst, const llama_ubatch * ubatch) const {
      const int64_t n_tokens = ubatch->n_tokens;
  
-@@ -3582,6 +3650,10 @@ void llama_kv_cache_context::set_input_attn_mask(const llm_attn_mask & attn_mask
+@@ -3695,6 +3763,10 @@ void llama_kv_cache_context::set_input_attn_mask(const llm_attn_mask & attn_mask
      kv->set_input_attn_mask(attn_mask, ubatch, causal_attn);
  }
  
@@ -488,7 +488,7 @@ index e5adeca..bdcfd00 100644
      kv->set_input_pos_bucket(dst, ubatch);
  }
 diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
-index d748fad..9839944 100644
+index 79a081baf..78968231d 100644
 --- a/src/llama-kv-cache.h
 +++ b/src/llama-kv-cache.h
 @@ -260,6 +260,8 @@ public:
@@ -498,19 +498,19 @@ index d748fad..9839944 100644
 +    // Dual Chunk Attention stage mask: dca_stage 0=intra, 1=succ, 2=inter
 +    void set_input_kq_mask_dca(ggml_tensor * dst, const llama_ubatch * ubatch, int dca_stage) const;
      void set_input_pos_bucket(ggml_tensor * dst, const llama_ubatch * ubatch) const;
-     void set_input_relative_pos(ggml_tensor * dst, const llama_ubatch * ubatch, uint32_t extent) const;
  
-@@ -505,6 +507,8 @@ public:
+     // pools of kpool consecutive tokens of a sequence, in the order of their positions, for a pooled indexer (hy_v4_flash)
+@@ -514,6 +516,8 @@ public:
  
      void set_input_k_shift   (ggml_tensor * dst) const;
      void set_input_attn_mask (const llm_attn_mask & attn_mask, const llama_ubatch * ubatch, bool causal_attn) const;
 +    // Dual Chunk Attention stage masks (intra / succ / inter). See llama-dca.h.
 +    void set_input_kq_mask_dca(ggml_tensor * dst, const llama_ubatch * ubatch, int dca_stage) const;
      void set_input_pos_bucket(ggml_tensor * dst, const llama_ubatch * ubatch) const;
-     void set_input_relative_pos(ggml_tensor * dst, const llama_ubatch * ubatch, uint32_t extent) const;
- 
+     void set_input_kpool(ggml_tensor * pool_idxs, ggml_tensor * pool_pos, ggml_tensor * pool_mask, ggml_tensor * tail_idxs,
+             const llama_ubatch * ubatch, uint32_t kpool) const;
 diff --git a/src/models/qwen2.cpp b/src/models/qwen2.cpp
-index bb93ca9..23c9c48 100644
+index 7846a5960..184450d4e 100644
 --- a/src/models/qwen2.cpp
 +++ b/src/models/qwen2.cpp
 @@ -56,15 +56,23 @@ llama_model_qwen2::graph::graph(const llm_graph_params & params) : llm_graph_con
@@ -556,7 +556,7 @@ index bb93ca9..23c9c48 100644
 -            cb(Vcur, "Vcur", il);
 -
 -            cur = build_attn(inp_attn,
--                    model.layers[il].wo, model.layers[il].wo_b, model.layers[il].wo_s,
+-                    model.layers[il].wo, model.layers[il].wo_b,
 -                    Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, 1.0f/sqrtf(float(n_embd_head)), il);
 +            if (use_dca) {
 +                // DualChunk RoPE: three Q streams + remapped K (SGLang DualChunkRotaryEmbedding)
@@ -599,7 +599,7 @@ index bb93ca9..23c9c48 100644
 +                cb(Vcur, "Vcur", il);
 +
 +                cur = build_attn(inp_attn,
-+                        model.layers[il].wo, model.layers[il].wo_b, model.layers[il].wo_s,
++                        model.layers[il].wo, model.layers[il].wo_b,
 +                        Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, 1.0f/sqrtf(float(n_embd_head)), il);
 +            }
          }

@@ -9,14 +9,14 @@ skip remapping for words that are only 0x21..0x7E. ~1.33x on Qwen/GPT-2
 ASCII megaprompts; identity vs LLAMA_BPE_NO_BYTE_ENC_FAST. See
 docs/faster-bpe-tokenize.md (M15d / 0117).
 ---
- src/unicode.cpp | 62 +++++++++++++++++++++++++++++++++++++++++++++----
- 1 file changed, 57 insertions(+), 5 deletions(-)
+ src/unicode.cpp | 60 +++++++++++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 56 insertions(+), 4 deletions(-)
 
 diff --git a/src/unicode.cpp b/src/unicode.cpp
-index 35f8363..cb169c9 100644
+index 56c060567..2690006dc 100644
 --- a/src/unicode.cpp
 +++ b/src/unicode.cpp
-@@ -223,16 +223,68 @@ static std::vector<int> unicode_cpt_to_byte_map() {
+@@ -218,16 +218,68 @@ static std::vector<int> unicode_cpt_to_byte_map() {
  }
  
  static std::vector<std::string> unicode_byte_encoding_process(const std::vector<std::string> & bpe_words) {
@@ -80,13 +80,12 @@ index 35f8363..cb169c9 100644
 +            bpe_encoded_words.push_back(word);
 +            continue;
 +        }
-         std::string encoded_token;
--        encoded_token.reserve(word.size() * 2); // remapped bytes are often 2-byte UTF-8
-+        encoded_token.reserve(word.size() * 2);
+         auto & encoded_token = bpe_encoded_words.emplace_back();
+         encoded_token.reserve(word.size() * 2); // remapped bytes are often 2-byte UTF-8
          for (unsigned char c : word) {
 -            encoded_token += unicode_byte_to_utf8(c);
 +            const enc & e = table[c];
 +            encoded_token.append(e.d, e.n);
          }
-         bpe_encoded_words.emplace_back(std::move(encoded_token));
      }
+     return bpe_encoded_words;

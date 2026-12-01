@@ -233,13 +233,13 @@ Env `OLLAMA_STREAM_KEEPALIVE_INTERVAL` (default `15`, `0` = off). Emits `status:
 
 ---
 
-## llama.cpp pin (`b12557`)
+## llama.cpp pin (`b12847`)
 
-Zerollama pins **ggml-org/llama.cpp** tag **`b12557`** (`b94959a64d011915d77a5381c7d4846dcda99530`) via `LLAMA_CPP_VERSION` and `LLAMA_CPP_COMMIT`. Rollback is **`b12119`** (`LLAMA_CPP_*.prev`). The live patch series is **187** format-patches in `llama/patches/` (`0001`–`0187`; **0162–0186** prompt reuse, [kinetic-prompt-reuse.md](kinetic-prompt-reuse.md)). The b12119 quilt **0001–0163** is archived in `llama/patches.obsolete-b12119/`.
+Zerollama pins **ggml-org/llama.cpp** tag **`b12847`** (`e18d1b21505423004e48b85403e3c699407e97c1`) via `LLAMA_CPP_VERSION` and `LLAMA_CPP_COMMIT`. Rollback is **`b12557`** (`LLAMA_CPP_*.prev`). The live patch series is **186** format-patches in `llama/patches/` (`0001`–`0186`; **0159–0183** prompt reuse, [kinetic-prompt-reuse.md](kinetic-prompt-reuse.md)). The b12119 quilt **0001–0163** is archived in `llama/patches.obsolete-b12119/`.
 
-**Vendor tree:** `vendor/llama-cpp-b12557/` + `./scripts/vendor/sync_vendor_llama.sh` → in-tree `ml/backend/ggml/ggml` and `llama/llama.cpp`. See [ggml-b9509-migration.md](ggml-b9509-migration.md).
+**Vendor tree:** `vendor/llama-cpp-b12847/` + `./scripts/vendor/sync_vendor_llama.sh` → in-tree `ml/backend/ggml/ggml` and `llama/llama.cpp`. See [ggml-b9509-migration.md](ggml-b9509-migration.md).
 
-**Why `sync_vendor_llama.sh` checks patch count:** syncing a bare tag ships upstream-only ggml while `build-info.cpp` still reports `b12557` — CGO then misses `ggml_backend_dev_reset`, the no-alloc scheduler, kv-ext, and `/kv/seq-copy`.
+**Why `sync_vendor_llama.sh` checks patch count:** syncing a bare tag ships upstream-only ggml while `build-info.cpp` still reports `b12847` — CGO then misses `ggml_backend_dev_reset`, the no-alloc scheduler, kv-ext, and `/kv/seq-copy`.
 
 **Patch doctor:** `./scripts/vendor/llama_patch_doctor.sh` · `/health.llama_patches` · `zerollama doctor` (llama.cpp patches check)
 

@@ -4,15 +4,14 @@ Date: Sat, 24 Oct 2026 20:34:48 -0700
 Subject: [PATCH] ollama: wire fused QJL-K attention + CUDA SET_ROWS for
 
 ---
- common/fit.cpp                      |  8 ++---
- ggml/src/ggml-cuda/ggml-cuda.cu     |  1 +
- ggml/src/ggml-cuda/ggml-cuda.cu.rej | 52 ++++++++++++++---------------
- ggml/src/ggml-cuda/set-rows.cu      | 33 ++++++++++++++++++
- src/llama-graph.cpp                 | 38 +++++++++++++++++++++
- 5 files changed, 101 insertions(+), 31 deletions(-)
+ common/fit.cpp                  |  8 +++----
+ ggml/src/ggml-cuda/ggml-cuda.cu |  1 +
+ ggml/src/ggml-cuda/set-rows.cu  | 33 ++++++++++++++++++++++++++++
+ src/llama-graph.cpp             | 38 +++++++++++++++++++++++++++++++++
+ 4 files changed, 76 insertions(+), 4 deletions(-)
 
 diff --git a/common/fit.cpp b/common/fit.cpp
-index 978d2f3..3ca4186 100644
+index 978d2f3f4..3ca4186a9 100644
 --- a/common/fit.cpp
 +++ b/common/fit.cpp
 @@ -856,12 +856,12 @@ static void common_params_fit_impl(
@@ -41,79 +40,19 @@ index 978d2f3..3ca4186 100644
                  __func__, dev_names[id].c_str(), ngl_equal[id].n_layer, used/MiB,
                  (dmds_equal[id].free - used)/MiB);
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 6776e90..65493b5 100644
+index 759417711..365e3c110 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -28,6 +28,7 @@
- #include "ggml-cuda/diag.cuh"
+@@ -29,6 +29,7 @@
  #include "ggml-cuda/fattn.cuh"
  #include "ggml-cuda/fp8.cuh"
+ #include "ggml-cuda/fusion.cuh"
 +#include "ggml-cuda/fused-attn.cuh"
  #include "ggml-cuda/fwht.cuh"
  #include "ggml-cuda/getrows.cuh"
  #include "ggml-cuda/im2col.cuh"
-diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu.rej b/ggml/src/ggml-cuda/ggml-cuda.cu.rej
-index 5ac6bc1..1194076 100644
---- a/ggml/src/ggml-cuda/ggml-cuda.cu.rej
-+++ b/ggml/src/ggml-cuda/ggml-cuda.cu.rej
-@@ -1,30 +1,28 @@
- diff a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu	(rejected hunks)
--@@ -5120,6 +5203,20 @@ static void ggml_backend_cuda_device_get_props(ggml_backend_dev_t dev, ggml_back
--     props->description = ggml_backend_cuda_device_get_description(dev);
--     props->type        = ggml_backend_cuda_device_get_type(dev);
--     props->device_id   = ctx->pci_bus_id.empty() ? nullptr : ctx->pci_bus_id.c_str();
--+
--+#if defined(GGML_USE_HIP)
--+    int cc = ggml_cuda_info().devices[ctx->device].cc - GGML_CUDA_CC_OFFSET_AMD;
--+    props->compute_major = cc / 0x100;
--+    props->compute_minor = cc - (props->compute_major * 0x100);
--+#else
--+    props->compute_major = ctx->major;
--+    props->compute_minor = ctx->minor;
-+@@ -2462,6 +2463,14 @@ static bool ggml_cuda_compute_forward(ggml_backend_cuda_context & ctx, struct gg
-+         case GGML_OP_LIGHTNING_INDEXER:
-+             ggml_cuda_lightning_indexer(ctx, dst);
-+             break;
-++#if defined(GGML_CUDA_FUSED_ATTN_QJL)
-++        case GGML_OP_FUSED_ATTN_QJL_TBQ:
-++            ggml_cuda_op_fused_attn_qjl_tbq(ctx, dst);
-++            break;
-++        case GGML_OP_ATTN_SCORE_QJL:
-++            ggml_cuda_op_attn_score_qjl(ctx, dst);
-++            break;
-++#endif
-+         default:
-+             return false;
-+     }
-+@@ -5730,6 +5739,11 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
-+             return true;
-+         case GGML_OP_LIGHTNING_INDEXER:
-+             return ggml_cuda_lightning_indexer_supported(dev_ctx->device, op);
-++#if defined(GGML_CUDA_FUSED_ATTN_QJL)
-++        case GGML_OP_FUSED_ATTN_QJL_TBQ:
-++        case GGML_OP_ATTN_SCORE_QJL:
-++            return true;
- +#endif
--+    props->driver_major = ctx->driver_major;
--+    props->driver_minor = ctx->driver_minor;
--+    props->integrated = ctx->integrated;
--+    props->library = GGML_CUDA_NAME;
--+
--     ggml_backend_cuda_device_get_memory(dev, &props->memory_free, &props->memory_total);
-- 
--     bool host_buffer = getenv("GGML_CUDA_NO_PINNED") == nullptr;
--@@ -5836,6 +5933,7 @@ ggml_backend_reg_t ggml_backend_cuda_reg() {
--         if (!initialized) {
--             ggml_backend_cuda_reg_context * ctx = new ggml_backend_cuda_reg_context;
--             const int min_batch_size = getenv("GGML_OP_OFFLOAD_MIN_BATCH") ? atoi(getenv("GGML_OP_OFFLOAD_MIN_BATCH")) : 32;
--+            int driverVersion = 0;
-  
--             const ggml_cuda_device_info & info = ggml_cuda_info();
--             const bool virtual_devices = info.device_count > info.physical_device_count;
-+         default:
-+             return false;
 diff --git a/ggml/src/ggml-cuda/set-rows.cu b/ggml/src/ggml-cuda/set-rows.cu
-index e4fb516..9fd729d 100644
+index e4fb51619..9fd729dce 100644
 --- a/ggml/src/ggml-cuda/set-rows.cu
 +++ b/ggml/src/ggml-cuda/set-rows.cu
 @@ -1,6 +1,15 @@
@@ -164,10 +103,10 @@ index e4fb516..9fd729d 100644
          GGML_ABORT("unsupported type %s", ggml_type_name(dst->type));
      }
 diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
-index 269b920..0cb8a8d 100644
+index 31200d0d1..95af12d3d 100644
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
-@@ -3207,6 +3207,43 @@ ggml_tensor * llm_graph_context::build_attn_mha(
+@@ -3204,6 +3204,43 @@ ggml_tensor * llm_graph_context::build_attn_mha(
              v = ggml_transpose(ctx0, v);
          }
  
@@ -211,11 +150,11 @@ index 269b920..0cb8a8d 100644
          // this can happen when KV cache is not used (e.g. an embedding model with non-causal attn)
          if (k->type == GGML_TYPE_F32) {
              k = ggml_cast(ctx0, k, GGML_TYPE_F16);
-@@ -3248,6 +3285,7 @@ ggml_tensor * llm_graph_context::build_attn_mha(
+@@ -3258,6 +3295,7 @@ ggml_tensor * llm_graph_context::build_attn_mha(
+         if (v_scale) {
+             cur = ggml_mul(ctx0, cur, v_scale);
          }
- 
-         cur = ggml_reshape_2d(ctx0, cur, cur->ne[0]*cur->ne[1], cur->ne[2]*cur->ne[3]);
 +        } // end else (non-fused eliza path)
      } else {
-         ggml_tensor * kq = ggml_mul_mat(ctx0, k, q);
-         cb(kq, "kq", il);
+         if (bias_table) {
+             kq_mask = dense_bias_mask();

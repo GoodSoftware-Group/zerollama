@@ -91,8 +91,11 @@ type Scheduler struct {
 	loadCooldownMu sync.Mutex
 	loadCooldown   map[string]*loadCooldownEntry
 
-	// When true, GetRunner blocks until ResumeLoads (used when training needs VRAM).
-	loadsPaused atomic.Bool
+	// When true, GetRunner blocks until ResumeLoads.
+	// loadPauseReasons names every holder (gpu job, music/video exclusive, runtime backlog, …).
+	loadsPaused      atomic.Bool
+	loadPauseMu      sync.Mutex
+	loadPauseReasons map[string]struct{}
 
 	// discoveredMaxRunners caches the GPU-count default so a paused requeue
 	// does not spawn a discovery subprocess every 50ms.
@@ -780,13 +783,13 @@ func (s *Scheduler) processOnePending(ctx context.Context) {
 
 		evictionPaused := false
 		if !s.loadsPaused.Load() {
-			s.PauseNewLoads()
+			s.PauseNewLoads(pauseReasonGgmlEviction)
 			evictionPaused = true
 			schedLogDebug("paused new loads during eviction wait", pending)
 		}
 		resumeAfterEvict := func() {
 			if evictionPaused {
-				s.ResumeLoads()
+				s.ResumeLoads(pauseReasonGgmlEviction)
 			}
 		}
 
@@ -2085,25 +2088,18 @@ func (s *Scheduler) unloadAllRunners() {
 }
 
 // PauseNewLoads blocks new inference runner scheduling until [Scheduler.ResumeLoads].
-// Used when training hits CUDA OOM: we must not let a new chat load grab VRAM between eviction
-// and Python's retry. Why atomic bool + spin in GetRunner: minimal change vs redesigning the scheduler queue.
-func (s *Scheduler) PauseNewLoads() {
-	// Swap returns the previous value; skip log when already paused (e.g. coordination ticker).
-	if s.loadsPaused.Swap(true) {
-		return
-	}
-	slog.Info("scheduler: paused new loads", "reason", "training_or_runtime_backlog")
+// reason is the holder label (see load_pause.go). A second holder is recorded and logged;
+// the same reason again is silent. Why atomic bool + spin in GetRunner: minimal change
+// vs redesigning the scheduler queue.
+func (s *Scheduler) PauseNewLoads(reason string) {
+	s.pauseNewLoads(reason)
 }
 
 // ResumeLoads allows inference scheduling after an eviction / training retry.
-func (s *Scheduler) ResumeLoads() {
-	if !s.loadsPaused.Swap(false) {
-		return
-	}
-	slog.Info("scheduler: resumed new loads")
-	if s.pending != nil {
-		s.pending.notify()
-	}
+// reason says why this caller is clearing the latch. One resume clears every holder:
+// the policy ticker and shutdown use that to drop a gpu-job pause along with their own.
+func (s *Scheduler) ResumeLoads(reason string) {
+	s.resumeLoads(reason)
 }
 
 // LoadsPaused reports whether PauseNewLoads is latched (T6 /api/status surface).
@@ -2168,6 +2164,7 @@ type InferenceFleetSnapshot struct {
 	Active             int
 	Loaded             int
 	LoadsPaused        bool
+	LoadsPausedReasons []string
 	Loading            bool
 	LoadedModels       []string
 	LoadedModelDetails []api.GgmlLoadedModelStatus
@@ -2181,8 +2178,9 @@ func (s *Scheduler) InferenceFleetSnapshot() InferenceFleetSnapshot {
 		return InferenceFleetSnapshot{}
 	}
 	snap := InferenceFleetSnapshot{
-		Pending:     s.pending.Len(),
-		LoadsPaused: s.loadsPaused.Load(),
+		Pending:            s.pending.Len(),
+		LoadsPaused:        s.loadsPaused.Load(),
+		LoadsPausedReasons: s.LoadPauseReasons(),
 	}
 	type readyEntry struct {
 		name string

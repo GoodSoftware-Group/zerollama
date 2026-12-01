@@ -9,10 +9,10 @@ Subject: [PATCH] unicode: all-ASCII Qwen2 byte pretok skips cpt decode (0114)
  2 files changed, 176 insertions(+), 43 deletions(-)
 
 diff --git a/src/unicode.cpp b/src/unicode.cpp
-index 0150d99..6f37ef0 100644
+index ecb6151ff..e44027381 100644
 --- a/src/unicode.cpp
 +++ b/src/unicode.cpp
-@@ -6,6 +6,7 @@
+@@ -7,6 +7,7 @@
  #include <cstddef>
  #include <cstdlib>
  #include <cstdint>
@@ -20,7 +20,7 @@ index 0150d99..6f37ef0 100644
  #include <map>
  #include <regex>
  #include <stdexcept>
-@@ -408,6 +409,14 @@ static void unicode_regex_split_qwen2_ascii_seg(
+@@ -402,6 +403,14 @@ static void unicode_regex_split_qwen2_ascii_seg(
              const bool next_letter = (pos + 1 < end) && (cls[cpts[pos + 1]] & 2);
              if ((c & 2) || next_letter) {
                  ++pos;
@@ -35,7 +35,7 @@ index 0150d99..6f37ef0 100644
                  while (pos < end && (cls[cpts[pos]] & 2)) {
                      ++pos;
                  }
-@@ -472,6 +481,162 @@ static void unicode_regex_split_qwen2_ascii_seg(
+@@ -466,6 +475,162 @@ static void unicode_regex_split_qwen2_ascii_seg(
      }
  }
  
@@ -199,7 +199,7 @@ index 0150d99..6f37ef0 100644
  static std::vector<size_t> unicode_regex_split_custom_gpt2(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
      std::vector<size_t> bpe_offsets; // store the offset of each word
 diff --git a/src/unicode.cpp.rej b/src/unicode.cpp.rej
-index 70c7225..d7eb2dd 100644
+index 70c722560..d7eb2dd25 100644
 --- a/src/unicode.cpp.rej
 +++ b/src/unicode.cpp.rej
 @@ -1,46 +1,14 @@

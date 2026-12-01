@@ -16,10 +16,18 @@ type pretokenizer struct {
 	re              *regexp.Regexp
 	whitespaceGroup int
 	rightDigits     bool
-	behavior        string
-	invert          bool
-	prefixSpace     bool
-	byteLevel       bool
+	// groupDigits chunks a whole number run from the right. The Qwen-style
+	// lookahead (?!\p{N}) ends the run even when a letter follows.
+	groupDigits bool
+	// exclude clips a match at the first of these runes once a non-excluded
+	// rune has been seen, so a letter alternative cannot swallow a CJK run
+	// that a negative lookahead would have kept separate.
+	exclude      *regexp.Regexp
+	excludeClass string
+	behavior     string
+	invert       bool
+	prefixSpace  bool
+	byteLevel    bool
 }
 
 func loadPretokenizers(data json.RawMessage) ([]pretokenizer, error) {
@@ -92,6 +100,11 @@ func loadPretokenizers(data json.RawMessage) ([]pretokenizer, error) {
 
 func compileSplit(pattern, behavior string, invert bool) (pretokenizer, error) {
 	pt := pretokenizer{behavior: behavior, invert: invert, whitespaceGroup: -1}
+	var err error
+	pattern, err = rewritePretokenizerLookaheads(pattern, &pt)
+	if err != nil {
+		return pt, err
+	}
 	switch behavior {
 	case "", "Isolated", "Removed", "MergedWithPrevious", "MergedWithNext", "Contiguous":
 	default:
@@ -190,7 +203,6 @@ func compileSplit(pattern, behavior string, invert bool) (pretokenizer, error) {
 		}
 		rewritten.WriteByte(pattern[i])
 	}
-	var err error
 	pt.re, err = regexp.Compile(rewritten.String())
 	if err != nil {
 		return pt, fmt.Errorf("unsupported pretokenizer regex %q: %w", pattern, err)
@@ -202,6 +214,113 @@ func compileSplit(pattern, behavior string, invert bool) (pretokenizer, error) {
 		pt.whitespaceGroup = pt.re.NumSubexp()
 	}
 	return pt, nil
+}
+
+// qwenDigitLookahead is the right-aligned number group in the Qwen / DeepSeek
+// splitter. RE2 has no lookahead, so the run is matched whole and chunked.
+const qwenDigitLookahead = `\p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))`
+
+func rewritePretokenizerLookaheads(pattern string, pt *pretokenizer) (string, error) {
+	// GPT-2 contractions written as a character class. The supported form is
+	// the exact alternation compileSplit already accepts.
+	const classContractions = `'(?i:[sdmt]|ll|ve|re)`
+	const contractions = `(?i:'s|'t|'re|'ve|'m|'ll|'d)`
+	if strings.Contains(pattern, classContractions) {
+		pattern = strings.ReplaceAll(pattern, classContractions, contractions)
+	}
+	// RE2 has no possessive quantifiers. These atoms do not overlap the
+	// following one, so a greedy quantifier matches the same span.
+	pattern = strings.NewReplacer("?+", "?", "++", "+", "*+", "*").Replace(pattern)
+	if strings.Contains(pattern, qwenDigitLookahead) {
+		pattern = strings.ReplaceAll(pattern, qwenDigitLookahead, `\p{N}+`)
+		pt.groupDigits = true
+	}
+	for {
+		i := strings.Index(pattern, "(?![")
+		if i < 0 {
+			break
+		}
+		rel := strings.Index(pattern[i:], "])")
+		if rel < 0 {
+			return pattern, fmt.Errorf("unsupported pretokenizer group in %q", pattern)
+		}
+		end := i + rel + 2
+		if !strings.HasPrefix(pattern[end:], `\p{L}`) {
+			return pattern, fmt.Errorf("unsupported pretokenizer group in %q", pattern)
+		}
+		class := pattern[i+len("(?!") : end-1]
+		if pt.exclude == nil {
+			exclude, err := regexp.Compile(class)
+			if err != nil {
+				return pattern, fmt.Errorf("unsupported pretokenizer group in %q", pattern)
+			}
+			pt.exclude = exclude
+			pt.excludeClass = class
+		} else if class != pt.excludeClass {
+			return pattern, fmt.Errorf("unsupported pretokenizer group in %q", pattern)
+		}
+		pattern = pattern[:i] + pattern[end:]
+	}
+	return pattern, nil
+}
+
+func allNumbers(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if !unicode.IsNumber(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func yieldDigitGroups(text string, start, end int, yield func(int, int) bool) bool {
+	count := utf8.RuneCountInString(text[start:end])
+	size := count % 3
+	if size == 0 {
+		size = 3
+	}
+	cursor := start
+	for i, r := range text[start:end] {
+		size--
+		if size == 0 {
+			next := start + i + utf8.RuneLen(r)
+			if !yield(cursor, next) {
+				return false
+			}
+			cursor = next
+			size = 3
+		}
+	}
+	return true
+}
+
+// clipExcluded ends a match before an excluded rune that follows some other
+// rune, and drops one trailing space so the CJK alternative can take it.
+// A match that is only an optional space plus excluded runes is kept.
+func clipExcluded(text string, start, end int, exclude *regexp.Regexp) int {
+	body := text[start:end]
+	i := 0
+	if strings.HasPrefix(body, " ") {
+		i = 1
+	}
+	sawOther := false
+	for j, r := range body[i:] {
+		if exclude.MatchString(string(r)) {
+			if !sawOther {
+				continue
+			}
+			cut := start + i + j
+			if cut > start && text[cut-1] == ' ' {
+				cut--
+			}
+			return cut
+		}
+		sawOther = true
+	}
+	return end
 }
 
 func (p pretokenizer) matches(text string) iter.Seq2[int, int] {
@@ -235,6 +354,23 @@ func (p pretokenizer) matches(text string) iter.Seq2[int, int] {
 				}
 				offset = end
 				continue
+			}
+			if p.groupDigits && allNumbers(text[start:end]) {
+				if !yieldDigitGroups(text, start, end, yield) {
+					return
+				}
+				offset = end
+				continue
+			}
+			if p.exclude != nil {
+				end = clipExcluded(text, start, end, p.exclude)
+				if end <= start {
+					offset = offset + loc[1]
+					if offset <= start {
+						offset = start + 1
+					}
+					continue
+				}
 			}
 			if p.whitespaceGroup > 0 && loc[2*p.whitespaceGroup] >= 0 && end < len(text) {
 				_, size := utf8.DecodeLastRuneInString(text[start:end])

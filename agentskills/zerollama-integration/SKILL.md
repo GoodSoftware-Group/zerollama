@@ -273,7 +273,7 @@ curl -s http://localhost:11434/api/metrics
 - `configure-zerollama-env` — navigating the ~1000-flag env/YAML configuration surface
 - `hermes-provider` — Hermes-specific config wiring for this integration
 - `generate-image` — image generation/editing (MLX + ComfyUI)
-- `generate-video` — text-to-video generation (Wan, async jobs)
+- `generate-video` — async video generation (Wan, HunyuanVideo 1.5, LTX)
 - `download-model` — pulling/registering models before use
 - `describe-images` — folder catalog via SigLIP / optional caption
 - `remote-model-storage` — central model disk, fetch on miss

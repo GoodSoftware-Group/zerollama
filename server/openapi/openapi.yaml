@@ -2546,7 +2546,7 @@ components:
             ggml:
               type: object
               additionalProperties: true
-              description: pending/active/loaded/loads_paused/loaded_models
+              description: pending/active/loaded/loads_paused/loads_paused_reasons/loaded_models
             runtime:
               type: object
               additionalProperties: true
@@ -2622,6 +2622,13 @@ components:
           type: string
         loads_paused:
           type: boolean
+        loads_paused_reasons:
+          type: array
+          items:
+            type: string
+          description: >
+            Who is holding the ggml load latch when loads_paused is true.
+            Examples: media_exclusive:music, gpu_job:run_script, runtime_backlog, training_gpu.
         queue:
           type: object
           additionalProperties: true
@@ -3881,6 +3888,11 @@ components:
             Wan-Dancer 14B: reference_image (image) + music (audio); prompt is the dance
             caption; optional dance_style (kpop|chinese|street|tap|latin); max_seconds
             default 60 (floor 5, cap 90); exactly 8×A800-class GPUs; two torchrun stages.
+            HunyuanVideo 1.5: frames (4n+1; CUDA default 121, MLX default 81, MLX cap 121),
+            steps (CUDA default 50, MLX default 10). Size only 832x480 or 480x832 (720p and
+            other canvases are 400). I2V (`hunyuanvideo-1.5-i2v`): reference_image or a single
+            keyframe still, not both. T2V CUDA and `hunyuanvideo-1.5-t2v-mlx` are text-only
+            (keyframes are 400).
             LTX MLX: first_frame_image or keyframes[0] is I2V `--image`; last_frame_image or a
             second still is 400 (no last-frame VAE in community ltx-mlx). H3 T2VA: layers
             (DiT depth, default 24, cap 50; host 50 is rank-1 gray). WHY labels not inline

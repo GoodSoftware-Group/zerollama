@@ -10,10 +10,10 @@ Subject: [PATCH] ggml-metal: fix null-pipeline crash for F16 src1 mul_mat
  create mode 100644 ggml/src/ggml-metal/ggml-metal-ops.cpp.rej
 
 diff --git a/ggml/src/ggml-metal/ggml-metal-ops.cpp b/ggml/src/ggml-metal/ggml-metal-ops.cpp
-index 530d2dc..2efc9ed 100644
+index 7e69d2b1c..b08e10061 100644
 --- a/ggml/src/ggml-metal/ggml-metal-ops.cpp
 +++ b/ggml/src/ggml-metal/ggml-metal-ops.cpp
-@@ -2727,6 +2727,16 @@ static int ggml_metal_op_mul_mat_mv(ggml_metal_op_t ctx, int idx) {
+@@ -2755,6 +2755,16 @@ static int ggml_metal_op_mul_mat_mv(ggml_metal_op_t ctx, int idx) {
      return 1;
  }
  
@@ -30,7 +30,7 @@ index 530d2dc..2efc9ed 100644
  int ggml_metal_op_mul_mat(ggml_metal_op_t ctx, int idx) {
      ggml_tensor * op = ctx->node(idx);
  
-@@ -2844,6 +2854,7 @@ int ggml_metal_op_mul_mat(ggml_metal_op_t ctx, int idx) {
+@@ -2872,6 +2882,7 @@ int ggml_metal_op_mul_mat(ggml_metal_op_t ctx, int idx) {
          };
  
          auto pipeline = ggml_metal_library_get_pipeline_mul_mv_ext(lib, op, nsg, nxpsg, r1ptg);
@@ -38,7 +38,7 @@ index 530d2dc..2efc9ed 100644
  
          ggml_metal_kargs_mul_mv_ext args = {
              /*.ne00  =*/ ne00,
-@@ -2886,6 +2897,7 @@ int ggml_metal_op_mul_mat(ggml_metal_op_t ctx, int idx) {
+@@ -2914,6 +2925,7 @@ int ggml_metal_op_mul_mat(ggml_metal_op_t ctx, int idx) {
          //}
  
          auto pipeline = ggml_metal_library_get_pipeline_mul_mm(lib, op);
@@ -46,7 +46,7 @@ index 530d2dc..2efc9ed 100644
  
          ggml_metal_kargs_mul_mm args = {
              /*.ne00 =*/ ne00,
-@@ -3066,6 +3078,7 @@ int ggml_metal_op_mul_mat_id(ggml_metal_op_t ctx, int idx) {
+@@ -3094,6 +3106,7 @@ int ggml_metal_op_mul_mat_id(ggml_metal_op_t ctx, int idx) {
  
          {
              auto pipeline = ggml_metal_library_get_pipeline_mul_mm_id(lib, op);
@@ -54,7 +54,7 @@ index 530d2dc..2efc9ed 100644
  
              ggml_metal_kargs_mul_mm_id args = {
                  /*.ne00  =*/ ne00,
-@@ -3105,6 +3118,7 @@ int ggml_metal_op_mul_mat_id(ggml_metal_op_t ctx, int idx) {
+@@ -3133,6 +3146,7 @@ int ggml_metal_op_mul_mat_id(ggml_metal_op_t ctx, int idx) {
          }
      } else {
          auto pipeline = ggml_metal_library_get_pipeline_mul_mv_id(lib, op);
@@ -64,7 +64,7 @@ index 530d2dc..2efc9ed 100644
          const int nr1 = pipeline.nr1;
 diff --git a/ggml/src/ggml-metal/ggml-metal-ops.cpp.rej b/ggml/src/ggml-metal/ggml-metal-ops.cpp.rej
 new file mode 100644
-index 0000000..4fa6e63
+index 000000000..4fa6e6325
 --- /dev/null
 +++ b/ggml/src/ggml-metal/ggml-metal-ops.cpp.rej
 @@ -0,0 +1,9 @@

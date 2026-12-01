@@ -16,7 +16,7 @@ Subject: [PATCH] Metal SET_ROWS for TBQ KV + CPU type_traits; TBQ4 flash-attn
  create mode 100644 ggml/src/ggml-metal/eliza-shipped/tbq_set_rows.metal
 
 diff --git a/common/CMakeLists.txt.rej b/common/CMakeLists.txt.rej
-index d3adbb7..7fd81b6 100644
+index d3adbb781..7fd81b61e 100644
 --- a/common/CMakeLists.txt.rej
 +++ b/common/CMakeLists.txt.rej
 @@ -1,35 +1,17 @@
@@ -72,7 +72,7 @@ index d3adbb7..7fd81b6 100644
 + else()
 +     target_sources(${TARGET} PRIVATE
 diff --git a/ggml/src/ggml-cpu/ggml-cpu.c b/ggml/src/ggml-cpu/ggml-cpu.c
-index 4d9760b..b2edb09 100644
+index 39920c77b..d796627a5 100644
 --- a/ggml/src/ggml-cpu/ggml-cpu.c
 +++ b/ggml/src/ggml-cpu/ggml-cpu.c
 @@ -419,6 +419,18 @@ static const struct ggml_type_traits_cpu type_traits_cpu[GGML_TYPE_COUNT] = {
@@ -95,7 +95,7 @@ index 4d9760b..b2edb09 100644
          .from_float               = (ggml_from_float_t) ggml_cpu_fp32_to_i32,
      },
 diff --git a/ggml/src/ggml-cpu/quants.c b/ggml/src/ggml-cpu/quants.c
-index 44ea9fa..8b3ad96 100644
+index 44ea9fae5..8b3ad9634 100644
 --- a/ggml/src/ggml-cpu/quants.c
 +++ b/ggml/src/ggml-cpu/quants.c
 @@ -121,6 +121,36 @@ void quantize_row_tq2_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT vy,
@@ -191,7 +191,7 @@ index 44ea9fa..8b3ad96 100644
      assert(nrc == 1);
      UNUSED(nrc);
 diff --git a/ggml/src/ggml-cpu/quants.h b/ggml/src/ggml-cpu/quants.h
-index f04be52..d501f7e 100644
+index f04be52f5..d501f7ec9 100644
 --- a/ggml/src/ggml-cpu/quants.h
 +++ b/ggml/src/ggml-cpu/quants.h
 @@ -34,6 +34,13 @@ void quantize_row_q8_K(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, in
@@ -219,10 +219,10 @@ index f04be52..d501f7e 100644
  void ggml_vec_dot_iq2_xxs_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
  void ggml_vec_dot_iq2_xs_q8_K (int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc);
 diff --git a/ggml/src/ggml-metal/CMakeLists.txt b/ggml/src/ggml-metal/CMakeLists.txt
-index 2a1bab2..7c3b604 100644
+index 37b98e57d..2104ade31 100644
 --- a/ggml/src/ggml-metal/CMakeLists.txt
 +++ b/ggml/src/ggml-metal/CMakeLists.txt
-@@ -228,6 +228,7 @@ else()
+@@ -229,6 +229,7 @@ else()
          ${CMAKE_CURRENT_SOURCE_DIR}/eliza-shipped/turbo3_tcq.metal
          ${CMAKE_CURRENT_SOURCE_DIR}/eliza-shipped/qjl.metal
          ${CMAKE_CURRENT_SOURCE_DIR}/eliza-shipped/qjl_set_rows.metal
@@ -232,7 +232,7 @@ index 2a1bab2..7c3b604 100644
          ${CMAKE_CURRENT_SOURCE_DIR}/eliza-shipped/fused_attn_qjl_tbq.metal
 diff --git a/ggml/src/ggml-metal/eliza-shipped/tbq_set_rows.metal b/ggml/src/ggml-metal/eliza-shipped/tbq_set_rows.metal
 new file mode 100644
-index 0000000..1a3bf12
+index 000000000..1a3bf1210
 --- /dev/null
 +++ b/ggml/src/ggml-metal/eliza-shipped/tbq_set_rows.metal
 @@ -0,0 +1,204 @@
@@ -441,10 +441,10 @@ index 0000000..1a3bf12
 +template [[host_name("kernel_set_rows_f32_i64_tbq4_0")]] kernel set_rows_tbq4_t kernel_set_rows_tbq<long, block_tbq4_0, quantize_tbq4_0>;
 +template [[host_name("kernel_set_rows_f32_i32_tbq4_0")]] kernel set_rows_tbq4_t kernel_set_rows_tbq<int,  block_tbq4_0, quantize_tbq4_0>;
 diff --git a/ggml/src/ggml-metal/ggml-metal-device.m b/ggml/src/ggml-metal/ggml-metal-device.m
-index b736eec..bd6d9b1 100644
+index 74cca32b6..aa62bd95f 100644
 --- a/ggml/src/ggml-metal/ggml-metal-device.m
 +++ b/ggml/src/ggml-metal/ggml-metal-device.m
-@@ -2099,6 +2099,9 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
+@@ -2109,6 +2109,9 @@ bool ggml_metal_device_supports_op(ggml_metal_device_t dev, const struct ggml_te
                      case GGML_TYPE_Q5_0:
                      case GGML_TYPE_Q5_1:
                      case GGML_TYPE_IQ4_NL:
@@ -455,10 +455,10 @@ index b736eec..bd6d9b1 100644
                          return true;
                      default:
 diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
-index 0cb8a8d..01d5a6b 100644
+index 95af12d3d..499c832ae 100644
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
-@@ -3233,13 +3233,16 @@ ggml_tensor * llm_graph_context::build_attn_mha(
+@@ -3230,13 +3230,16 @@ ggml_tensor * llm_graph_context::build_attn_mha(
              cur = ggml_reshape_2d(ctx0, cur, cur->ne[0]*cur->ne[1], cur->ne[2]*cur->ne[3]);
          } else {
          // Fallback: dequantize exotic K-cache types for flash-attn

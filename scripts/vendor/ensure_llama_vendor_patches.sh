@@ -21,10 +21,14 @@ vendor_is_unified() {
 }
 
 vendor_has_compat_hooks() {
+  # WHY two clip paths: on b12557+ the mtmd hook lives in mtmd-model.cpp and
+  # clip.cpp moved under src/models/. Older pins still use tools/mtmd/clip.cpp.
   [[ -f "${VENDOR}/src/llama-model-loader.cpp" ]] \
     && grep -q 'llama_ollama_compat::translate_metadata' "${VENDOR}/src/llama-model-loader.cpp" \
-    && [[ -f "${VENDOR}/tools/mtmd/clip.cpp" ]] \
-    && grep -q 'llama_ollama_compat::translate_clip_metadata' "${VENDOR}/tools/mtmd/clip.cpp"
+    && {
+      grep -q 'llama_ollama_compat::translate_clip_metadata' "${VENDOR}/tools/mtmd/mtmd-model.cpp" 2>/dev/null \
+        || grep -q 'llama_ollama_compat::translate_clip_metadata' "${VENDOR}/tools/mtmd/clip.cpp" 2>/dev/null
+    }
 }
 
 vendor_patch_commit_count() {

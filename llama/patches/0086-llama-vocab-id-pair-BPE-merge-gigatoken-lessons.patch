@@ -4,14 +4,14 @@ Date: Sat, 24 Oct 2026 20:34:59 -0700
 Subject: [PATCH] llama-vocab: id-pair BPE merge (gigatoken lessons)
 
 ---
- src/llama-vocab.cpp     | 453 ++++++++++++++++++++++++++++++++++++----
- src/llama-vocab.cpp.rej |  46 ++++
+ src/llama-vocab.cpp     | 446 +++++++++++++++++++++++++++++++++++++---
+ src/llama-vocab.cpp.rej |  46 +++++
  src/llama-vocab.h       |   8 +
- 3 files changed, 465 insertions(+), 42 deletions(-)
+ 3 files changed, 466 insertions(+), 34 deletions(-)
  create mode 100644 src/llama-vocab.cpp.rej
 
 diff --git a/src/llama-vocab.cpp b/src/llama-vocab.cpp
-index e0bddd7..3acb18f 100644
+index 03901888f..d2c0eaba3 100644
 --- a/src/llama-vocab.cpp
 +++ b/src/llama-vocab.cpp
 @@ -13,6 +13,9 @@
@@ -23,8 +23,8 @@ index e0bddd7..3acb18f 100644
 +#include <cstdint>
  #include <cstring>
  #include <cstdlib>
- #include <forward_list>
-@@ -79,6 +82,7 @@ struct llm_symbol {
+ #include <deque>
+@@ -83,6 +86,7 @@ struct llm_symbol {
      index next;
      const char * text;
      size_t n;
@@ -32,7 +32,7 @@ index e0bddd7..3acb18f 100644
  };
  
  static_assert(std::is_trivially_copyable<llm_symbol>::value, "llm_symbol is not trivially copyable");
-@@ -263,6 +267,191 @@ public:
+@@ -267,6 +271,191 @@ public:
      void pop() =  delete;
  };
  
@@ -224,11 +224,9 @@ index e0bddd7..3acb18f 100644
  struct llm_bigram_bpe {
      struct comparator {
          bool operator()(const llm_bigram_bpe & l, const llm_bigram_bpe & r) const {
-@@ -274,9 +463,10 @@ struct llm_bigram_bpe {
-     using queue = llama_priority_queue<llm_bigram_bpe, queue_storage, comparator>;
+@@ -279,7 +468,9 @@ struct llm_bigram_bpe {
      llm_symbol::index left;
      llm_symbol::index right;
--    std::string text;
      int rank;
 -    size_t size;
 +    llama_token left_id;
@@ -237,7 +235,7 @@ index e0bddd7..3acb18f 100644
  };
  
  struct llm_tokenizer_bpe : llm_tokenizer {
-@@ -741,41 +931,57 @@ struct llm_tokenizer_bpe_session {
+@@ -757,37 +948,57 @@ struct llm_tokenizer_bpe_session {
                  offset += sym.n;
                  sym.prev = index - 1;
                  sym.next = offset == word.size() ? -1 : index + 1;
@@ -255,21 +253,17 @@ index e0bddd7..3acb18f 100644
 -            for (int i = 1; i < (int) symbols.size(); ++i) {
 -                add_new_bigram(i - 1, i);
 -            }
--
+ 
 -            // build token(s)
 -            while (!work_queue.empty()) {
 -                auto bigram = work_queue.pop_move();
- 
+-
 -                auto & left_symbol = symbols[bigram.left];
 -                auto & right_symbol = symbols[bigram.right];
 -
--                if (left_symbol.n == 0 || right_symbol.n == 0) {
+-                if (left_symbol.n == 0 || right_symbol.n == 0 ||
+-                    left_symbol.n + right_symbol.n != bigram.size) {
 -                    continue;
--                }
--                std::string left_token = std::string(left_symbol.text, left_symbol.n);
--                std::string right_token = std::string(right_symbol.text, right_symbol.n);
--                if (left_token + right_token != bigram.text) {
--                    continue;  // Skip this bigram if it's outdated
 +            if (!use_id_pairs) {
 +                tokenize_word_legacy_string();
 +            } else if (symbols.size() <= 64) {
@@ -322,7 +316,7 @@ index e0bddd7..3acb18f 100644
              }
  
              // add the finished tokens to the final list keeping correct order for next and prev
-@@ -801,6 +1007,11 @@ struct llm_tokenizer_bpe_session {
+@@ -813,6 +1024,11 @@ struct llm_tokenizer_bpe_session {
                      continue;
                  }
  
@@ -334,12 +328,11 @@ index e0bddd7..3acb18f 100644
                  const std::string str = std::string(symbol.text, symbol.n);
                  const auto token = vocab.text_to_token(str);
  
-@@ -831,29 +1042,167 @@ struct llm_tokenizer_bpe_session {
+@@ -843,25 +1059,167 @@ struct llm_tokenizer_bpe_session {
      }
  
  private:
 -    void add_new_bigram(int left, int right) {
--        if (left == -1 || right == -1) {
 +    // Legacy string-keyed merge when id-pair table is unavailable.
 +    // WHY keep: LLAMA_BPE_FORCE_LEGACY identity A/B and any vocab that failed to build
 +    // bpe_id_pairs must still produce stock-identical IDs.
@@ -404,10 +397,8 @@ index e0bddd7..3acb18f 100644
 +    void merge_symbols_linear() {
 +        const int nsym = (int) symbols.size();
 +        if (nsym <= 1) {
-             return;
-         }
--        std::string left_token  = std::string(symbols[left].text,  symbols[left].n);
--        std::string right_token = std::string(symbols[right].text, symbols[right].n);
++            return;
++        }
 +        // Stack arrays — this path is only used for symbols.size() <= 64. Avoids
 +        // per-word heap allocs that dominated Qwen-style many-short-word inputs.
 +        int ranks[64];
@@ -431,8 +422,7 @@ index e0bddd7..3acb18f 100644
 +            ranks[i] = rank;
 +            merged_ids[i] = merged;
 +        };
- 
--        int rank_found = -1;
++
 +        for (int i = 0; i < nsym; ++i) {
 +            if (symbols[i].n > 0 && symbols[i].next >= 0) {
 +                refresh(i);
@@ -459,8 +449,7 @@ index e0bddd7..3acb18f 100644
 +                ranks[left] = INT_MAX;
 +                continue;
 +            }
- 
--        rank_found = vocab.find_bpe_rank(left_token, right_token);
++
 +            symbols[left].n += symbols[right].n;
 +            symbols[left].id = merged_ids[left];
 +            symbols[right].n = 0;
@@ -480,9 +469,12 @@ index e0bddd7..3acb18f 100644
 +    }
 +
 +    void add_new_bigram_id(int left, int right) {
-+        if (left == -1 || right == -1) {
-+            return;
-+        }
+         if (left == -1 || right == -1) {
+             return;
+         }
+-        int rank_found = vocab.find_bpe_rank(
+-                std::string_view(symbols[left].text,  symbols[left].n),
+-                std::string_view(symbols[right].text, symbols[right].n));
 +        const llama_token lid = symbols[left].id;
 +        const llama_token rid = symbols[right].id;
 +        if (lid == LLAMA_TOKEN_NULL || rid == LLAMA_TOKEN_NULL) {
@@ -504,8 +496,7 @@ index e0bddd7..3acb18f 100644
 -        bigram.left  = left;
 +        bigram.left = left;
          bigram.right = right;
--        bigram.text  = left_token + right_token;
--        bigram.size  = left_token.size() + right_token.size();
+-        bigram.size  = symbols[left].n + symbols[right].n;
 -        bigram.rank  = rank_found;
 -
 +        bigram.rank = rank_found;
@@ -515,16 +506,16 @@ index e0bddd7..3acb18f 100644
          work_queue.push(bigram);
      }
  
-@@ -2160,6 +2509,8 @@ struct llama_vocab::impl {
-         }
+@@ -2167,6 +2525,8 @@ struct llama_vocab::impl {
      };
-     std::unordered_map<std::pair<std::string, std::string>, int, pair_hash> bpe_ranks;
+     std::deque<std::string> bpe_rank_strs; // stable backing storage for bpe_ranks keys
+     std::unordered_map<bpe_rank_key, int, pair_hash> bpe_ranks;
 +    llm_bpe_id_pair_table bpe_id_pairs; // (id,id)->(rank,merged); built after token_to_id
 +    llm_bpe_piece4_table  bpe_piece4;   // UTF-8 piece (len<=4) -> id for initial symbols
  
      // set of all tokens that cause "end of generation"
      std::set<llama_token> special_eog_ids;
-@@ -4620,6 +4971,24 @@ int llama_vocab::find_bpe_rank(const std::string & token_left, const std::string
+@@ -4627,6 +4987,24 @@ int llama_vocab::find_bpe_rank(std::string_view token_left, std::string_view tok
      return it->second;
  }
  
@@ -551,7 +542,7 @@ index e0bddd7..3acb18f 100644
      for (const auto & pair : pimpl->bpe_ranks) {
 diff --git a/src/llama-vocab.cpp.rej b/src/llama-vocab.cpp.rej
 new file mode 100644
-index 0000000..436a28c
+index 000000000..436a28c1c
 --- /dev/null
 +++ b/src/llama-vocab.cpp.rej
 @@ -0,0 +1,46 @@
@@ -602,11 +593,11 @@ index 0000000..436a28c
 + 
 +     // determine the newline token: LLaMA "<0x0A>" == 10 == '\n', Falcon 193 == '\n'
 diff --git a/src/llama-vocab.h b/src/llama-vocab.h
-index 9345275..452ce27 100644
+index b3e8cd7e1..750107e0f 100644
 --- a/src/llama-vocab.h
 +++ b/src/llama-vocab.h
-@@ -177,6 +177,14 @@ struct llama_vocab {
-     int find_bpe_rank(const std::string & token_left, const std::string & token_right) const;
+@@ -180,6 +180,14 @@ struct llama_vocab {
+     int find_bpe_rank(std::string_view token_left, std::string_view token_right) const;
      std::vector<std::string> get_bpe_merges() const;
  
 +    // Fast BPE id-pair table (built at load from merges + token_to_id). Empty => legacy string path.

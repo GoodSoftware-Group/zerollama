@@ -1,23 +1,23 @@
 ---
 name: generate-video
-description: "Generate text-to-video clips via a zerollama server's async OpenAI-compatible Videos API (Wan)."
-version: 1.0.0
+description: "Generate video clips via a zerollama server's async OpenAI-compatible Videos API (Wan, HunyuanVideo 1.5, LTX)."
+version: 1.1.0
 author: Hermes Agent
 license: MIT
 platforms: [macos, linux]
 metadata:
   hermes:
-    tags: [zerollama, video, text-to-video, wan, async-job]
+    tags: [zerollama, video, text-to-video, wan, hunyuan, ltx, async-job]
     category: mlops
     related_skills: [zerollama-integration, download-model, install-multimedia-model]
 ---
 
 # Generate Video Skill
 
-Generate text-to-video (T2V) clips through a [zerollama](https://github.com/GoodSoftware-Group/zerollama)
+Generate video clips through a [zerollama](https://github.com/GoodSoftware-Group/zerollama)
 server using the OpenAI-compatible, **async** Videos API. Generation runs as
-a queued job on the embedded training worker (Wan), not as a synchronous
-chat-style call — a single video can take 30–60+ minutes, so agents must
+a queued job on the embedded GPU worker (Wan, HunyuanVideo 1.5, or LTX), not as a
+synchronous chat-style call — a single video can take 30–60+ minutes, so agents must
 poll for completion.
 
 ## Compatibility check
@@ -78,7 +78,7 @@ For Animate-14B: `reference_image`, `driving_video`, `animate_mode`, `fps`, `max
 For Animate-2: `reference_image`, `driving_video`, `fps`, `max_seconds` (prompt = appearance caption).
 For Wan-Dancer: `reference_image`, `music` (audio), `max_seconds` (default 60, cap 90), optional `dance_style` (`kpop`/`chinese`/`street`/`tap`/`latin`); prompt = dance caption.
 For A14B I2V (`wan2.2-i2v-a14b`): `reference_image` or a single keyframe still. A14B T2V CUDA/MLX are text-only.
-For HunyuanVideo 1.5 I2V (`hunyuanvideo-1.5-i2v`): `reference_image` or a single keyframe still. Hunyuan T2V CUDA/MLX are text-only (480p; 720p refused).
+For HunyuanVideo 1.5 I2V (`hunyuanvideo-1.5-i2v`): `reference_image` or a single keyframe still, not both. Hunyuan T2V CUDA/MLX are text-only (`keyframes` is 400). `size` is only `832x480` or `480x832` (720p is 400). `options.frames` must be `4n+1` (CUDA default 121, MLX default 81).
 `seconds` is accepted for OpenAI compatibility but frame count is driven by `options.frames`.
 
 On missing/evicted media, POST returns **400** with `error.code=media_missing` and `error.missing_labels` — re-PUT those labels and retry.
@@ -189,6 +189,23 @@ JOB=$(curl -s -X POST http://localhost:11434/v1/videos \
 ```
 
 Requires `./scripts/video/install_wan_video.sh --profile dancer` (Python 3.10 `venv-dancer`), **exactly 8** A800-class GPUs, and ≥512 GiB host RAM. Two torchrun stages (global then local). A single card is not this tag.
+
+### HunyuanVideo 1.5 (Darwin MLX)
+
+Text-only. `size` must be `832x480` or `480x832`. Short smoke uses `frames: 9` (`4n+1`); omit it for the 81-frame default.
+
+```bash
+JOB=$(curl -s -X POST http://localhost:11434/v1/videos \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "hunyuanvideo-1.5-t2v-mlx",
+    "prompt": "a paper boat on a rain-soaked street",
+    "size": "832x480",
+    "options": {"frames": 9, "steps": 10}
+  }')
+```
+
+CUDA tags `hunyuanvideo-1.5-t2v` and `hunyuanvideo-1.5-i2v` are the same body on NVIDIA (I2V adds `options.reference_image`). Darwin returns 400 for those tags; Linux returns 400 for the MLX tag.
 
 ## Install (one-time, before first use)
 

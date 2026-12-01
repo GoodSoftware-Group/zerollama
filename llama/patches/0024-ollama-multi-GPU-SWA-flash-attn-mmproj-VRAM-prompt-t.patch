@@ -14,7 +14,7 @@ Subject: [PATCH] ollama: multi-GPU SWA flash-attn mmproj VRAM prompt tuning
  create mode 100644 tools/server/server-context.cpp.rej
 
 diff --git a/common/fit.cpp b/common/fit.cpp
-index c796e7d..978d2f3 100644
+index c796e7d8a..978d2f3f4 100644
 --- a/common/fit.cpp
 +++ b/common/fit.cpp
 @@ -64,6 +64,7 @@ static std::vector<llama_device_memory_data> common_get_device_memory_data_impl(
@@ -261,10 +261,10 @@ index c796e7d..978d2f3 100644
  
      for (size_t id = 0; id < devs.size(); id++) {
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index 2b25fa7..07ee04d 100644
+index 0dc311b4d..49db56717 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -717,6 +717,13 @@ void llama_context::resolve_fused_ops(const llama_memory_context_i * mctx, uint3
+@@ -724,6 +724,13 @@ void llama_context::resolve_fused_ops(const llama_memory_context_i * mctx, uint3
      if (cparams.auto_fa) {
          resolve(llm_fused_op_flash_attn_probe, cparams.flash_attn);
          cparams.auto_fa = false;
@@ -279,10 +279,10 @@ index 2b25fa7..07ee04d 100644
  
      // the fallback attends to the whole unified cache with a dense mask
 diff --git a/tools/server/server-common.cpp b/tools/server/server-common.cpp
-index eb5781e..17fa68d 100644
+index 8bceea6aa..0d8d2c4e5 100644
 --- a/tools/server/server-common.cpp
 +++ b/tools/server/server-common.cpp
-@@ -835,6 +835,63 @@ void server_tokens::keep_first(size_t n) {
+@@ -836,6 +836,63 @@ void server_tokens::keep_first(size_t n) {
      hashes.resize(std::min(hashes.size(), n / hash_block_size));
  }
  
@@ -347,7 +347,7 @@ index eb5781e..17fa68d 100644
      llama_tokens text_tokens;
      text_tokens.reserve(tokens.size());
 diff --git a/tools/server/server-common.h b/tools/server/server-common.h
-index 911bb31..dfa4624 100644
+index c1a0f4dca..ea8f9eda1 100644
 --- a/tools/server/server-common.h
 +++ b/tools/server/server-common.h
 @@ -270,6 +270,11 @@ public:
@@ -363,7 +363,7 @@ index 911bb31..dfa4624 100644
  
      size_t get_common_prefix(const server_tokens & b) const;
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 7156af7..85c8411 100644
+index f2ebdc926..0b1a5155c 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
 @@ -35,6 +35,50 @@
@@ -437,7 +437,7 @@ index 7156af7..85c8411 100644
              }
 diff --git a/tools/server/server-context.cpp.rej b/tools/server/server-context.cpp.rej
 new file mode 100644
-index 0000000..27eac48
+index 000000000..27eac4874
 --- /dev/null
 +++ b/tools/server/server-context.cpp.rej
 @@ -0,0 +1,22 @@

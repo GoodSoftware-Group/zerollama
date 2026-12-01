@@ -25,4 +25,5 @@ Video, music, image, mesh, and voice.
 - [Wan Pure-C client → video-c](./wan-c.md)
 - [Wan CPU worker (optional accelerator) — plan](./wan-cpu-worker.md)
 - [Wan text-to-video (zerollama)](./wan-t2v.md)
+- [Animate-2 and Dancer on Apple Silicon (A2 / DN ladder)](./animate2-dancer-mlx-ladder.md)
 - [HunyuanVideo 1.5 (CUDA + MLX)](./hunyuan-video.md)

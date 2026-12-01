@@ -47,11 +47,15 @@ Video currently has **two separate capability families** in zerollama:
 - Wan-style generation as the main local product path
 - Keyframe / TI2V flows via `/v1/media`
 - Wan2.2-Animate-14B (CUDA 24g+): character image + driving video via `/v1/media`
+- Wan2.2-Animate-2-14B and Wan-Dancer-14B: multi-GPU CUDA (8×A800-class at published 720p / dancer); still + driving video, or still + music
+- Wan 2.2 A14B: Q4 CUDA on 16 GB NVIDIA (`wan2.2-t2v-a14b`, `wan2.2-i2v-a14b`); MLX bf16 on 128 GB Apple UMA (`wan2.2-t2v-a14b-mlx`, T2V)
+- HunyuanVideo 1.5: 480p CFG-distilled CUDA on 16 GB NVIDIA (`hunyuanvideo-1.5-t2v`, `hunyuanvideo-1.5-i2v`); PocketAI MLX bf16 on Apple UMA ≥48 GiB (`hunyuanvideo-1.5-t2v-mlx`, T2V). Canvas only 832×480 / 480×832
 - Defer/queue behavior integrated with the main inference-first policy
 
 ### Deep docs
 
 - [wan-t2v.md](../design/media/wan-t2v.md)
+- [hunyuan-video.md](../design/media/hunyuan-video.md)
 - [ltx-t2v.md](../design/media/ltx-t2v.md)
 - [video-c.md](../design/media/video-c.md)
 - [media-uploads.md](../design/media/media-uploads.md)

@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
-
 )
 
 type mockEvictor struct {
@@ -14,15 +13,15 @@ type mockEvictor struct {
 	order []string
 }
 
-func (m *mockEvictor) PauseNewLoads() {
+func (m *mockEvictor) PauseNewLoads(reason string) {
 	m.mu.Lock()
-	m.order = append(m.order, "pause")
+	m.order = append(m.order, "pause:"+reason)
 	m.mu.Unlock()
 }
 
-func (m *mockEvictor) ResumeLoads() {
+func (m *mockEvictor) ResumeLoads(reason string) {
 	m.mu.Lock()
-	m.order = append(m.order, "resume")
+	m.order = append(m.order, "resume:"+reason)
 	m.mu.Unlock()
 }
 
@@ -48,8 +47,8 @@ func (m *mockEvictor) steps() []string {
 
 func TestPrepareForTrainingOrder(t *testing.T) {
 	ev := &mockEvictor{}
-	PrepareForTraining(context.Background(), ev)
-	want := []string{"pause", "unload_forced"}
+	PrepareForTraining(context.Background(), ev, PauseReasonGPUJob("run_script"))
+	want := []string{"pause:gpu_job:run_script", "unload_forced"}
 	got := ev.steps()
 	if len(got) != len(want) {
 		t.Fatalf("steps %v want %v", got, want)

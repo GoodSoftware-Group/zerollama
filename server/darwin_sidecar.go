@@ -28,8 +28,10 @@ import (
 )
 
 const (
-	darwinVenvTimeout   = 10 * time.Minute
-	darwinHealthTimeout = 45 * time.Second
+	darwinVenvTimeout = 10 * time.Minute
+	// Cold `python -m runtime serve` imports the stack before it listens.
+	// 45s killed that process on this machine; the next chat then saw connection refused.
+	darwinHealthTimeout = 3 * time.Minute
 )
 
 // DarwinSidecar manages a child runtime sidecar started by zerollama serve on macOS.
@@ -220,7 +222,7 @@ func BootstrapDarwinSidecar(ctx context.Context) (*DarwinSidecar, error) {
 	cmd.Env = darwinSubprocessEnv()
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
-	slog.Info("darwin sidecar: starting python runtime", "log", logPath, "port", port)
+	slog.Info("darwin sidecar: starting python runtime", "log", logPath, "port", port, "health_timeout", darwinHealthTimeout)
 	if err := cmd.Start(); err != nil {
 		_ = logFile.Close()
 		return nil, fmt.Errorf("darwin sidecar: start: %w", err)
@@ -433,7 +435,8 @@ func waitRuntimeHealth(ctx context.Context, baseURL string, perReq time.Duration
 		}
 		resp, err := client.Do(req)
 		if err == nil {
-			body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+			// /health is a large diagnostics blob; "server_revision" sits far past 4KiB.
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 			resp.Body.Close()
 			// Any HTTP 200 on the port used to count, including a foreign listener.
 			if IsZerollamaRuntimeHealth(resp.StatusCode, body) {

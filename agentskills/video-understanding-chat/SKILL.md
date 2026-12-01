@@ -17,7 +17,7 @@ metadata:
 Send a video clip into a chat request so a vision-language model on
 [zerollama](https://github.com/GoodSoftware-Group/zerollama) can describe,
 answer questions about, or reason over its contents. This is video **input**
-(understanding) — the opposite of `generate-video` (Wan text-to-video
+(understanding) — the opposite of `generate-video` (async text-to-video
 **output**). Zerollama decodes the video into a bounded list of frames
 (ffmpeg → PNG) and feeds them through the existing vision pipeline; there is
 no separate "video tensor" model interface.
@@ -131,4 +131,4 @@ Without a key, only the global (cross-user) expansion cache helps.
 ## Related
 
 - `zerollama-integration` — generic API contract, sizing, pitfalls
-- `generate-video` — the inverse: generating a video clip from text (Wan, async)
+- `generate-video` — the inverse: generating a video clip from text (async)

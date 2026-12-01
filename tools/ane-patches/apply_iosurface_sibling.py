@@ -93,12 +93,51 @@ ggml_metal_buffer_t ggml_metal_buffer_map_iosurface(ggml_metal_device_t dev, uin
 void ggml_metal_buffer_free(ggml_metal_buffer_t buf) {""",
         "device.m map_iosurface",
     )
-    patch_once(
-        device_m,
-        "    if (buf->is_shared && buf->owned) {\n#if TARGET_OS_OSX\n        vm_deallocate((vm_map_t)mach_task_self(), (vm_address_t)buf->all_data, buf->all_size);\n#else\n        free(buf->all_data);\n#endif\n    }\n\n    free(buf);\n}",
-        "    if (buf->is_shared && buf->owned) {\n#if TARGET_OS_OSX\n        vm_deallocate((vm_map_t)mach_task_self(), (vm_address_t)buf->all_data, buf->all_size);\n#else\n        free(buf->all_data);\n#endif\n    }\n\n    if (buf->iosurface) {\n        CFRelease(buf->iosurface);\n        buf->iosurface = NULL;\n    }\n\n    free(buf);\n}",
-        "device.m buffer_free iosurface",
-    )
+    # b12847 dropped the TARGET_OS_OSX / free() fallback around vm_deallocate.
+    # The release is already in the rebased tree; a fresh tag still needs the insert.
+    device_m_text = device_m.read_text()
+    if "if (buf->iosurface)" in device_m_text:
+        print("  skip device.m buffer_free iosurface (already applied)")
+    else:
+        new_needle = (
+            "    if (buf->is_shared && buf->owned) {\n"
+            "        vm_deallocate((vm_map_t)mach_task_self(), (vm_address_t)buf->all_data, buf->all_size);\n"
+            "    }\n\n"
+            "    free(buf);\n}"
+        )
+        new_repl = (
+            "    if (buf->is_shared && buf->owned) {\n"
+            "        vm_deallocate((vm_map_t)mach_task_self(), (vm_address_t)buf->all_data, buf->all_size);\n"
+            "    }\n\n"
+            "    if (buf->iosurface) {\n"
+            "        CFRelease(buf->iosurface);\n"
+            "        buf->iosurface = NULL;\n"
+            "    }\n\n"
+            "    free(buf);\n}"
+        )
+        old_needle = (
+            "    if (buf->is_shared && buf->owned) {\n"
+            "#if TARGET_OS_OSX\n"
+            "        vm_deallocate((vm_map_t)mach_task_self(), (vm_address_t)buf->all_data, buf->all_size);\n"
+            "#else\n"
+            "        free(buf->all_data);\n"
+            "#endif\n"
+            "    }\n\n"
+            "    free(buf);\n}"
+        )
+        old_repl = old_needle.replace(
+            "    free(buf);\n}",
+            "    if (buf->iosurface) {\n"
+            "        CFRelease(buf->iosurface);\n"
+            "        buf->iosurface = NULL;\n"
+            "    }\n\n"
+            "    free(buf);\n}",
+            1,
+        )
+        if new_needle in device_m_text:
+            patch_once(device_m, new_needle, new_repl, "device.m buffer_free iosurface")
+        else:
+            patch_once(device_m, old_needle, old_repl, "device.m buffer_free iosurface")
 
     device_h = root / "ggml/src/ggml-metal/ggml-metal-device.h"
     patch_once(

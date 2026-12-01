@@ -1,0 +1,2 @@
+# Config-only Wan2.2-Animate-14B (CUDA). Darwin returns 400.
+# Register with: ./scripts/video/register_wan_models.sh

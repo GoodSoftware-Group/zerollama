@@ -10,10 +10,10 @@ Patch 0027 used these macros without defining them; Mac CGO builds failed.
  1 file changed, 9 insertions(+)
 
 diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
-index 24b3627..6c969b7 100644
+index 48ace44e9..cdceef414 100644
 --- a/ggml/include/ggml.h
 +++ b/ggml/include/ggml.h
-@@ -2816,6 +2816,15 @@ extern "C" {
+@@ -2883,6 +2883,15 @@ extern "C" {
  #        define GGML_RESTRICT restrict
  #    endif
  #endif

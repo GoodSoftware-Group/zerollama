@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -381,11 +382,26 @@ func (q *trainingDeferQueue) drainOnce(ctx context.Context) {
 		// Wan (run_script) needs exclusive GPU for the promoted worker job; acquire here
 		// because /v1/videos skipped the lease while the job sat on defer-*.
 		if kind == "run_script" {
-			q.srv.acquireVideoExclusiveGPU(ctx, jobID)
+			q.srv.acquireMediaExclusiveGPU(ctx, mediaSurfaceForScript(payload), jobID)
 		}
 		// T6c: re-evaluate ggml pause after waiting count drops (may ResumeLoads).
 		q.srv.syncRuntimeCoordinationAndPauses(ctx)
 	}
+}
+
+func mediaSurfaceForScript(payload json.RawMessage) string {
+	var p struct {
+		ScriptPath string `json:"script_path"`
+	}
+	_ = json.Unmarshal(payload, &p)
+	base := strings.ToLower(filepath.Base(p.ScriptPath))
+	if strings.Contains(base, "music") {
+		return "music"
+	}
+	if base == "" || base == "." {
+		return "run_script"
+	}
+	return "video"
 }
 
 func (q *trainingDeferQueue) nextPendingID() string {

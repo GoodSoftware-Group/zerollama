@@ -84,6 +84,10 @@ func defaultParserForFamily(m *Model) string {
 		return "qwen3.5"
 	case "deepseek4", "deepseek3", "deepseek2":
 		return "deepseek3"
+	case "bailing_hybrid", "bailingmoev3forcausallm", "raon1_mini", "raon1miniforcausallm":
+		return "qwen3-thinking"
+	case "inkling2_loop", "inkling2loopforconditionalgeneration":
+		return "inkling"
 	default:
 		if isGptOSSFamily(m.PrimaryFamily()) || isGptOSSFamily(m.Config.ModelFamily) {
 			return "harmony"

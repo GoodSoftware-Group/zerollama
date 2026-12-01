@@ -136,6 +136,10 @@ var modelTypeArchitectures = map[string]string{
 	"qwen4_exp_text":       "Qwen4ExpForCausalLM",
 	"lfm2_vl":              "Lfm2VlForConditionalGeneration",
 	"nemotron_h":           "NemotronHForCausalLM",
+	"bailing_hybrid":       "BailingMoeV3ForCausalLM",
+	"inkling2_loop":        "Inkling2LoopForConditionalGeneration",
+	"inkling2_loop_text":   "Inkling2LoopForConditionalGeneration",
+	"raon1_mini":           "Raon1MiniForCausalLM",
 }
 
 func architectureFromConfig(configData []byte) (string, error) {

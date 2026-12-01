@@ -43,7 +43,7 @@ python3 .tools/add_compat_checks.py   # idempotent; re-scrapes endpoints per ski
 | [`fleet-vram-admission`](fleet-vram-admission/SKILL.md) | Inspect and dry-run zerollama's model admission/scheduling: capacity checks, co-residency planning, pins, and live fleet status before loading a model. |
 | [`generate-embeddings`](generate-embeddings/SKILL.md) | Generate vector embeddings for text via a zerollama server, for RAG, semantic search, or clustering. |
 | [`generate-image`](generate-image/SKILL.md) | Generate or edit images via a zerollama server (MLX fast path or ComfyUI backend). |
-| [`generate-video`](generate-video/SKILL.md) | Generate text-to-video clips via a zerollama server's async OpenAI-compatible Videos API (Wan). |
+| [`generate-video`](generate-video/SKILL.md) | Generate video clips via a zerollama server's async OpenAI-compatible Videos API (Wan, HunyuanVideo 1.5, LTX). |
 | [`gpu-capability-discovery`](gpu-capability-discovery/SKILL.md) | Determine which GPU backend, autoconfig profile, and inference path a zerollama server picked (Metal/CUDA/MLX/inprocess llama-server) before choosing models or debugging performance. |
 | [`hermes-provider`](hermes-provider/SKILL.md) | Wire Hermes to a zerollama server. |
 | [`install-multimedia-model`](install-multimedia-model/SKILL.md) | Help a user pick and install one multimedia model into zerollama (music gen, TTS, STT, image gen, video gen, or media understanding) — present modality options with disk/platform notes, install only the chosen one, never bulk-download everything. |

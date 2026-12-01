@@ -1528,10 +1528,12 @@ type CloudStatus struct {
 
 // GgmlStatus is the ggml scheduler snapshot on GET /api/status (fleet polling).
 type GgmlStatus struct {
-	Pending            int                     `json:"pending"`
-	Active             int                     `json:"active"`
-	Loaded             int                     `json:"loaded"`
-	LoadsPaused        bool                    `json:"loads_paused"`
+	Pending     int  `json:"pending"`
+	Active      int  `json:"active"`
+	Loaded      int  `json:"loaded"`
+	LoadsPaused bool `json:"loads_paused"`
+	// LoadsPausedReasons names who is holding the latch (media_exclusive:music, runtime_backlog, …).
+	LoadsPausedReasons []string                `json:"loads_paused_reasons,omitempty"`
 	Loading            bool                    `json:"loading"`
 	AssignHolds        int                     `json:"assign_holds,omitempty"` // F5 soft holds (not yet consumed by chat/generate)
 	LoadedModels       []string                `json:"loaded_models,omitempty"`
@@ -1683,16 +1685,18 @@ type CanLoadQueueSnapshot struct {
 // confidence separates runtime VRAM math from ggml heuristics; already_loaded is
 // path-matched (not "any llama warm") so single-resident runtimes do not lie.
 type CanLoadResponse struct {
-	Model              string               `json:"model"`
-	Backend            string               `json:"backend"`
-	CanLoad            bool                 `json:"can_load"`
-	Confidence         string               `json:"confidence"` // exact | heuristic
-	AlreadyLoaded      bool                 `json:"already_loaded"`
-	NeedsEviction      bool                 `json:"needs_eviction"`
-	EvictionReason     string               `json:"eviction_reason,omitempty"`
-	Busy               bool                 `json:"busy"`
-	BusyReason         string               `json:"busy_reason,omitempty"`
-	LoadsPaused        bool                 `json:"loads_paused"`
+	Model          string `json:"model"`
+	Backend        string `json:"backend"`
+	CanLoad        bool   `json:"can_load"`
+	Confidence     string `json:"confidence"` // exact | heuristic
+	AlreadyLoaded  bool   `json:"already_loaded"`
+	NeedsEviction  bool   `json:"needs_eviction"`
+	EvictionReason string `json:"eviction_reason,omitempty"`
+	Busy           bool   `json:"busy"`
+	BusyReason     string `json:"busy_reason,omitempty"`
+	LoadsPaused    bool   `json:"loads_paused"`
+	// LoadsPausedReasons names who is holding the latch when loads_paused is true.
+	LoadsPausedReasons []string             `json:"loads_paused_reasons,omitempty"`
 	Queue              CanLoadQueueSnapshot `json:"queue"`
 	Warm               ProcessResponse      `json:"warm"`
 	VramEstimate       map[string]any       `json:"vram_estimate,omitempty"`

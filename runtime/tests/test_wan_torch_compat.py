@@ -58,6 +58,21 @@ def test_sanitize_dyld_drops_foreign_torch(tmp_path):
     assert "/opt/homebrew/lib" in env["DYLD_LIBRARY_PATH"]
     assert env["DYLD_FALLBACK_LIBRARY_PATH"] == str(torch_lib)
 
+def test_sanitize_dyld_drops_bundled_mlx_without_torch(tmp_path):
+    venv = tmp_path / "venv-music"
+    py = venv / "bin" / "python3"
+    py.parent.mkdir(parents=True)
+    py.touch()
+    bundled = "/repo/build/metal-v4/lib/ollama/mlx_metal_v4"
+    foreign = str(tmp_path / "training" / "site-packages" / "torch" / "lib")
+    env = {"DYLD_LIBRARY_PATH": f"{foreign}:{bundled}:/opt/homebrew/lib"}
+    sanitize_ld_library_path_for_pytorch(env, python=str(py))
+    parts = env["DYLD_LIBRARY_PATH"].split(":")
+    assert bundled not in parts
+    assert foreign not in parts
+    assert parts == ["/opt/homebrew/lib"]
+
+
 def test_torch_bundled_lib_dir_from_fake_venv(tmp_path):
     venv = tmp_path / "venv"
     torch_lib = venv / "lib" / "python3.11" / "site-packages" / "torch" / "lib"

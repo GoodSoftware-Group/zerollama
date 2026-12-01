@@ -14,10 +14,10 @@ types instead of leaving the enum switch incomplete.
  delete mode 100644 src/llama-graph.cpp.rej
 
 diff --git a/ggml/src/ggml-cpu/ops.cpp b/ggml/src/ggml-cpu/ops.cpp
-index 95be7c1..b555a6b 100644
+index 1e758df11..11a94846b 100644
 --- a/ggml/src/ggml-cpu/ops.cpp
 +++ b/ggml/src/ggml-cpu/ops.cpp
-@@ -6178,6 +6178,8 @@ void ggml_compute_forward_clamp(
+@@ -6290,6 +6290,8 @@ void ggml_compute_forward_clamp(
              {
                  ggml_compute_forward_clamp_half<ggml_bf16_t>(params, dst);
              } break;
@@ -27,7 +27,7 @@ index 95be7c1..b555a6b 100644
          case GGML_TYPE_Q2_0:
          case GGML_TYPE_Q4_0:
 diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
-index 96608f5..9fe045c 100644
+index e415552f8..5ecd493fe 100644
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
 @@ -5,6 +5,7 @@
@@ -40,7 +40,7 @@ index 96608f5..9fe045c 100644
  #include "llama-kv-cache.h"
 diff --git a/src/llama-graph.cpp.rej b/src/llama-graph.cpp.rej
 deleted file mode 100644
-index bdcbb25..0000000
+index bdcbb25e2..000000000
 --- a/src/llama-graph.cpp.rej
 +++ /dev/null
 @@ -1,9 +0,0 @@

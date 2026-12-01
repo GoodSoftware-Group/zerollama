@@ -292,9 +292,9 @@ llm_build_dflash_draft::llm_build_dflash_draft(
         cb(cur, "attn_post_norm", il);
 
         cur = build_ffn(cur,
-            model.layers[il].ffn_up,   nullptr, nullptr,
-            model.layers[il].ffn_gate, nullptr, nullptr,
-            model.layers[il].ffn_down, nullptr, nullptr,
+            model.layers[il].ffn_up,   nullptr,
+            model.layers[il].ffn_gate, nullptr,
+            model.layers[il].ffn_down, nullptr,
             nullptr, LLM_FFN_SILU, LLM_FFN_PAR, il);
         cb(cur, "ffn_out", il);
 

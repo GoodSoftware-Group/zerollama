@@ -1,8 +1,8 @@
 # ggml @ llama.cpp — vendor migration guide
 
-> **Current pin:** **`b12557`** (`LLAMA_CPP_VERSION`, `LLAMA_CPP_COMMIT`, `Makefile.sync` `FETCH_HEAD`). **ggml-org/llama.cpp** @ `b94959a64d011915d77a5381c7d4846dcda99530` (tag **b12557**, 2026-11-19). Rollback is **`b12119`** in `LLAMA_CPP_*.prev`.
+> **Current pin:** **`b12847`** (`LLAMA_CPP_VERSION`, `LLAMA_CPP_COMMIT`, `Makefile.sync` `FETCH_HEAD`). **ggml-org/llama.cpp** @ `e18d1b21505423004e48b85403e3c699407e97c1` (tag **b12847**, 2026-11-29). Rollback is **`b12557`** in `LLAMA_CPP_*.prev`.
 
-Zerollama’s **in-process ggml Metal runner** (`runner/ollamarunner`, `ml/backend/ggml`) is built from a **pinned llama.cpp tree** plus Ollama/zerollama patches. The June–November 2026 migration rebased from an old fork snapshot onto **`b9509`** → … → **`b12119`** → **`b12557`**. The live series is **187** format-patches in `llama/patches/` (`0001`–`0187`). The b12119 quilt **0001–0163** is in `llama/patches.obsolete-b12119/`. Canonical pin table: [runtime/LLAMA_CPP_PIN.md](../../../runtime/LLAMA_CPP_PIN.md).
+Zerollama’s **in-process ggml Metal runner** (`runner/ollamarunner`, `ml/backend/ggml`) is built from a **pinned llama.cpp tree** plus Ollama/zerollama patches. The June–November 2026 migration rebased from an old fork snapshot onto **`b9509`** → … → **`b12119`** → **`b12557`** → **`b12847`**. The live series is **186** format-patches in `llama/patches/` (`0001`–`0186`). The b12119 quilt **0001–0163** is in `llama/patches.obsolete-b12119/`. Canonical pin table: [runtime/LLAMA_CPP_PIN.md](../../../runtime/LLAMA_CPP_PIN.md).
 
 This document explains **what changed**, **why**, and **how to maintain** the vendored ggml/llama.cpp trees without drifting back to a stale fork snapshot.
 
@@ -44,21 +44,21 @@ zerollama serve
 
 | File | Purpose |
 |------|---------|
-| `LLAMA_CPP_VERSION` | Human pin (`b12557`) — scripts grep this without Make |
-| `LLAMA_CPP_COMMIT` | Full git ref (`b94959a64d011915d77a5381c7d4846dcda99530`) |
-| `LLAMA_CPP_VENDOR_HEAD` | Stamp file is still `6e18bf0` (the commit before patch **0162**). The checkout that contains **0162–0186** is `a520b5b`. **Why the file was not moved:** a stamp that matches an old checkout is how `apply-patches` knows the new files still need applying. See [kinetic-prompt-reuse-findings.md](kinetic-prompt-reuse-findings.md) |
-| `LLAMA_CPP_*.prev` | Rollback pin **b12119** |
-| `Makefile.sync` | `FETCH_HEAD=b12557`, `WORKDIR=vendor/llama-cpp-b12557`, `UPSTREAM=ggml-org` |
-| `vendor/llama-cpp-b12557/` | Clone + patch commit (gitignored). Keep `vendor/llama-cpp-b12119` on a machine that rolls back |
-| `llama/patches/` | **187** format-patches on **b12557** (`0001`–`0187`). The b12119 quilt is `llama/patches.obsolete-b12119/`. Older absorbed ports stay in `llama/patches.obsolete-merged-86d86ed4/` and `llama/patches.absorbed-b10199/` (committed archives; not applied) |
+| `LLAMA_CPP_VERSION` | Human pin (`b12847`) — scripts grep this without Make |
+| `LLAMA_CPP_COMMIT` | Full git ref (`e18d1b21505423004e48b85403e3c699407e97c1`) |
+| `LLAMA_CPP_VENDOR_HEAD` | `f832cf6209056e61e0499f88aac6d1bb5f1d4731` — the patched vendor HEAD on **b12847**. `apply-patches` stamps markers when this matches `HEAD` and the commit count covers `llama/patches/` |
+| `LLAMA_CPP_*.prev` | Rollback pin **b12557** |
+| `Makefile.sync` | `FETCH_HEAD=b12847`, `WORKDIR=vendor/llama-cpp-b12847`, `UPSTREAM=ggml-org` |
+| `vendor/llama-cpp-b12847/` | Clone + patch commits (gitignored). Keep `vendor/llama-cpp-b12557` on a machine that rolls back |
+| `llama/patches/` | **186** format-patches on **b12847** (`0001`–`0186`). The b12119 quilt is `llama/patches.obsolete-b12119/`. Older absorbed ports stay in `llama/patches.obsolete-merged-86d86ed4/` and `llama/patches.absorbed-b10199/` (committed archives; not applied) |
 
 **Patch drift:** `./scripts/vendor/llama_patch_doctor.sh` · `./scripts/runtime/runtime_env_doctor.sh` (`llama_patches`) · `/health.llama_patches`
 
 **Why vendor is gitignored:** it is a **materialization workspace** for `git am` / `format-patch`, not a second source of truth. Truth is: **patches + synced in-tree trees**.
 
-**Why pin bumps rebase patches, not chase llama.cpp HEAD daily:** keep a reviewed tip so Phase 17 diffs and zerollama-only routes (`POST /kv/seq-copy`) stay reviewable. The pin stays on a ggml-org **release tag** (**b12557**). On 2026-11-19 that tag is also master HEAD.
+**Why pin bumps rebase patches, not chase llama.cpp HEAD daily:** keep a reviewed tip so Phase 17 diffs and zerollama-only routes (`POST /kv/seq-copy`) stay reviewable. The pin stays on a ggml-org **release tag** (**b12847**).
 
-**Pin ladder:** [llama-cpp-pin-ladder.md](llama-cpp-pin-ladder.md). Live pin **b12557**. Clef `score_fields` floor stays **b11232+**.
+**Pin ladder:** [llama-cpp-pin-ladder.md](llama-cpp-pin-ladder.md). Live pin **b12847**. Clef `score_fields` floor stays **b11232+**.
 
 ---
 

@@ -807,7 +807,6 @@ func supportsAudio(modelDir string) bool {
 	return cfg.AudioConfig != nil
 }
 
-
 func isQwen35Family(s string) bool {
 	s = strings.ToLower(s)
 	return strings.Contains(s, "qwen3_5") || strings.Contains(s, "qwen3next")
@@ -888,6 +887,10 @@ func parserNameForIdentifier(modelDir, s string) string {
 		return "qwen3"
 	case strings.Contains(s, "nemotronh") || strings.Contains(s, "nemotron_h"):
 		return nemotronRendererParserName(modelDir)
+	case strings.Contains(s, "bailing"), strings.Contains(s, "raon1"), strings.Contains(s, "raon_1"):
+		return "qwen3-thinking"
+	case strings.Contains(s, "inkling2"):
+		return "inkling"
 	default:
 		return ""
 	}
@@ -920,6 +923,12 @@ func rendererNameForIdentifier(modelDir, s string) string {
 		return "qwen3-coder"
 	case strings.Contains(s, "nemotronh") || strings.Contains(s, "nemotron_h"):
 		return nemotronRendererParserName(modelDir)
+	case strings.Contains(s, "bailing"):
+		return "bailing"
+	case strings.Contains(s, "raon1"), strings.Contains(s, "raon_1"):
+		return "raon"
+	case strings.Contains(s, "inkling2"):
+		return "inkling"
 	default:
 		return ""
 	}

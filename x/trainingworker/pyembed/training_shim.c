@@ -189,10 +189,14 @@ static int check_embedded_python_version(char **err_out) {
 	if (sscanf(ver, "%d.%d", &major, &minor) != 2)
 		return 0;
 	if (major < 3 || (major == 3 && minor < 10)) {
-		set_err(err_out,
-			"embedded Python 3.10+ required for training (got 3.x from libpython); "
+		char msg[640];
+		/* WHY the numbers: "got 3.x" hid Xcode's 3.9 behind a sentence that told people to flip ZEROLLAMA_GPU_JOBS. */
+		snprintf(msg, sizeof(msg),
+			"embedded Python 3.10+ required for training (got %d.%d from libpython); "
 			"rebuild with ./scripts/build/build_zerollama_mac.sh after .venv-training exists "
-			"(see MAC_SETUP_TRAINING=1 ./scripts/runtime/mac_setup.sh)");
+			"(see MAC_SETUP_TRAINING=1 ./scripts/runtime/mac_setup.sh)",
+			major, minor);
+		set_err(err_out, msg);
 		return -1;
 	}
 	return 0;

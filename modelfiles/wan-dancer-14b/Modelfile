@@ -1,0 +1,2 @@
+# Config-only Wan-Dancer 14B (8×A800). Darwin returns 400.
+# Register with: ./scripts/video/register_wan_models.sh

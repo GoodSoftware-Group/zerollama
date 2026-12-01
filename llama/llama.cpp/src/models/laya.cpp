@@ -163,7 +163,7 @@ llama_model_laya::graph::graph(const llm_graph_params & params) : llm_graph_cont
         cb(Vcur, "Vcur", il);
 
         cur = build_attn(inp_attn,
-                    model.layers[il].wo, nullptr, model.layers[il].wo_s,
+                    model.layers[il].wo, nullptr,
                     Qcur, Kcur, Vcur, nullptr, nullptr, nullptr, 1.0f/sqrtf(float(n_embd_head)), il);
         cb(cur, "kqv_out", il);
 
@@ -181,9 +181,9 @@ llama_model_laya::graph::graph(const llm_graph_params & params) : llm_graph_cont
         cb(cur, "ffn_norm", il);
 
         cur = build_ffn(cur,
-                model.layers[il].ffn_up,   NULL, NULL,
-                NULL,                      NULL, NULL,
-                model.layers[il].ffn_down, NULL, NULL,
+                model.layers[il].ffn_up,   NULL,
+                NULL,                      NULL,
+                model.layers[il].ffn_down, NULL,
                 NULL,
                 hparams.llm_ffn_op,
                 LLM_FFN_SEQ, il);

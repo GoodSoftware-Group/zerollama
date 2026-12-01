@@ -12,10 +12,10 @@ Qwen2 ASCII; identity held. See docs/faster-bpe-tokenize.md (M15d / 0118).
  1 file changed, 70 insertions(+), 37 deletions(-)
 
 diff --git a/src/unicode.cpp b/src/unicode.cpp
-index cb169c9..dca7f4e 100644
+index 2690006dc..277751dc5 100644
 --- a/src/unicode.cpp
 +++ b/src/unicode.cpp
-@@ -222,36 +222,20 @@ static std::vector<int> unicode_cpt_to_byte_map() {
+@@ -217,36 +217,20 @@ static std::vector<int> unicode_cpt_to_byte_map() {
      return map;
  }
  
@@ -61,7 +61,7 @@ index cb169c9..dca7f4e 100644
              e.n = (uint8_t) s.size();
              assert(e.n <= 4);
              for (uint8_t i = 0; i < e.n; ++i) {
-@@ -263,27 +247,49 @@ static std::vector<std::string> unicode_byte_encoding_process(const std::vector<
+@@ -258,27 +242,49 @@ static std::vector<std::string> unicode_byte_encoding_process(const std::vector<
          }
          init = true;
      }
@@ -111,15 +111,15 @@ index cb169c9..dca7f4e 100644
              bpe_encoded_words.push_back(word);
              continue;
          }
-         std::string encoded_token;
-         encoded_token.reserve(word.size() * 2);
+         auto & encoded_token = bpe_encoded_words.emplace_back();
+         encoded_token.reserve(word.size() * 2); // remapped bytes are often 2-byte UTF-8
          for (unsigned char c : word) {
 -            const enc & e = table[c];
 +            const unicode_byte_enc & e = table[c];
              encoded_token.append(e.d, e.n);
          }
-         bpe_encoded_words.emplace_back(std::move(encoded_token));
-@@ -611,18 +617,45 @@ static inline void unicode_ascii_consume_digits_bytes(
+     }
+@@ -605,18 +611,45 @@ static inline void unicode_ascii_consume_digits_bytes(
      }
  }
  

@@ -13,6 +13,26 @@ VENDOR_HEAD="$(tr -d '[:space:]' < "${ROOT}/LLAMA_CPP_VENDOR_HEAD" 2>/dev/null |
 COMMIT="${VENDOR_HEAD:0:9}"
 [[ -n "${COMMIT}" ]] || COMMIT="unknown"
 
+# b12847 ggml.c static_asserts GGML_VERSION_MAJOR. CMake fills these; the
+# .in fallback has to as well, because this script runs before the vendor
+# build tree exists.
+_ggml_cmake_component() {
+  local name="$1"
+  local cmake="" cand line
+  for cand in \
+    "${ROOT}/ml/backend/ggml/ggml/CMakeLists.txt" \
+    "${ROOT}/vendor/llama-cpp-${PIN}/ggml/CMakeLists.txt"
+  do
+    if [[ -f "${cand}" ]]; then
+      cmake="${cand}"
+      break
+    fi
+  done
+  [[ -n "${cmake}" ]] || return 0
+  line="$(sed -n "s/^set(${name} \\([0-9][0-9]*\\)).*/\\1/p" "${cmake}" | head -1)"
+  printf '%s' "${line}"
+}
+
 ensure_header() {
   local out="$1"
   local in_file="$2"
@@ -29,8 +49,18 @@ ensure_header() {
     echo "error: missing ${in_file} and no vendor build header" >&2
     return 1
   fi
+  local major minor patch
+  major="$(_ggml_cmake_component GGML_VERSION_MAJOR)"
+  minor="$(_ggml_cmake_component GGML_VERSION_MINOR)"
+  patch="$(_ggml_cmake_component GGML_VERSION_PATCH)"
+  major="${major:-1}"
+  minor="${minor:-1}"
+  patch="${patch:-1}"
   sed -e "s/@GGML_VERSION@/${PIN}/g" \
       -e "s/@GGML_BUILD_COMMIT@/${COMMIT}/g" \
+      -e "s/@GGML_VERSION_MAJOR@/${major}/g" \
+      -e "s/@GGML_VERSION_MINOR@/${minor}/g" \
+      -e "s/@GGML_VERSION_PATCH@/${patch}/g" \
       -e "s/@LLAMA_VERSION@/${PIN}/g" \
       -e "s/@LLAMA_BUILD_COMMIT@/${COMMIT}/g" \
       "${in_file}" > "${out}.tmp"

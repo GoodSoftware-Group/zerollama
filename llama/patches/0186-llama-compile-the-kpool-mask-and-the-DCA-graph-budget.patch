@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: zerollama <zerollama@local>
+Date: Sun, 29 Nov 2026 10:20:19 -0800
+Subject: [PATCH] llama: compile the kpool mask and the DCA graph budget
+
+v_cells is a pointer to the stream vector, so the kpool path has to dereference it before indexing a stream. std::max also needs an explicit uint32_t because n_tensors() is a size_t.
+---
+ src/llama-context.cpp  | 2 +-
+ src/llama-kv-cache.cpp | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+index 371f2b4cc..0defa013e 100644
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -3158,7 +3158,7 @@ uint32_t llama_context::graph_max_nodes() const {
+ 
+     // Dual Chunk Attention: 3× FA + LSE merge / barriers per layer.
+     if (model.hparams.dca_enabled()) {
+-        res = std::max(res, 24u * model.n_tensors());
++        res = std::max<uint32_t>(res, 24u * model.n_tensors());
+     }
+ 
+     // every sampler builds n_outputs_max_per_seq chains, see llm_graph_context::build_sampling
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+index fa00978cd..c5e9556d4 100644
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -3002,7 +3002,7 @@ void llama_kv_cache::set_input_kpool(ggml_tensor * pool_idxs, ggml_tensor * pool
+     GGML_ASSERT(pool_mask->type == GGML_TYPE_F16);
+     GGML_ASSERT(sinfo.idxs.size() == 1 && sinfo.idxs[0].size() == ubatch->n_tokens);
+ 
+-    const auto & cells = v_cells[0];
++    const auto & cells = (*v_cells)[0];
+ 
+     const int64_t  n_tokens = ubatch->n_tokens;
+     const int64_t  n_pool   = pool_idxs->ne[1];

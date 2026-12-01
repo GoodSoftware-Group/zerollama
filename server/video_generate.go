@@ -133,7 +133,7 @@ type wanVideoJobPayload struct {
 // runs for tens of minutes and must not share a 16GB card with llama-server reloads.
 func (s *Server) VideoCreateHandler(c *gin.Context) {
 	if s.training == nil {
-		c.JSON(http.StatusServiceUnavailable, openai.NewError(http.StatusServiceUnavailable, "video generation requires ZEROLLAMA_GPU_JOBS=true (embedded GPU job worker; alias OLLAMA_TRAINING)"))
+		c.JSON(http.StatusServiceUnavailable, openai.NewError(http.StatusServiceUnavailable, s.gpuJobsUnavailable("video generation")))
 		return
 	}
 
@@ -507,9 +507,13 @@ func isWanAnimateProfile(profile string) bool {
 	return p == wanProfile22Animate14B
 }
 
-// isWanAnimate2Profile is Wan2.2-Animate-2-14B (Wan-Animate-2 demo; no pose preprocess).
+// isWanAnimate2Profile is Wan2.2-Animate-2-14B CUDA (Wan-Animate-2 demo; no pose preprocess).
+// The Darwin MLX tag is isWanAnimate2MLXProfile — keep it out of this matcher.
 func isWanAnimate2Profile(profile string) bool {
 	p := strings.ToLower(strings.TrimSpace(profile))
+	if isWanAnimate2MLXProfile(p) {
+		return false
+	}
 	return p == wanProfile22Animate2_14B || strings.HasPrefix(p, "wan2.2-animate-2")
 }
 
@@ -519,9 +523,9 @@ func isWanDancerProfile(profile string) bool {
 	return p == wanProfileDancer14B || strings.HasPrefix(p, "wan-dancer")
 }
 
-// isWanAnimateFamilyProfile covers both Animate-14B and Animate-2 media contracts.
+// isWanAnimateFamilyProfile covers Animate-14B and Animate-2 (CUDA + MLX) media contracts.
 func isWanAnimateFamilyProfile(profile string) bool {
-	return isWanAnimateProfile(profile) || isWanAnimate2Profile(profile)
+	return isWanAnimateProfile(profile) || isWanAnimate2Profile(profile) || isWanAnimate2MLXProfile(profile)
 }
 
 func parseStrictWxH(size string) (w, h int, ok bool) {
@@ -772,7 +776,7 @@ func (s *Server) VideoGetHandler(c *gin.Context) {
 		return
 	}
 	if s.training == nil {
-		c.JSON(http.StatusServiceUnavailable, openai.NewError(http.StatusServiceUnavailable, "video generation requires ZEROLLAMA_GPU_JOBS=true (alias OLLAMA_TRAINING)"))
+		c.JSON(http.StatusServiceUnavailable, openai.NewError(http.StatusServiceUnavailable, s.gpuJobsUnavailable("video generation")))
 		return
 	}
 	c.JSON(http.StatusNotFound, openai.NewError(http.StatusNotFound, "video job not found"))
@@ -831,7 +835,7 @@ func (s *Server) VideoContentHandler(c *gin.Context) {
 		return
 	}
 	if s.training == nil {
-		c.JSON(http.StatusServiceUnavailable, openai.NewError(http.StatusServiceUnavailable, "video generation requires ZEROLLAMA_GPU_JOBS=true (alias OLLAMA_TRAINING)"))
+		c.JSON(http.StatusServiceUnavailable, openai.NewError(http.StatusServiceUnavailable, s.gpuJobsUnavailable("video generation")))
 		return
 	}
 	c.JSON(http.StatusNotFound, openai.NewError(http.StatusNotFound, "video job not found"))
@@ -906,6 +910,7 @@ func resolveVideoGenerationConfig(m *Model, req openai.VideoCreateRequest) (mode
 	cfg.Frames = clampWanFrames(cfg, cfg.Frames, manifestFrames)
 	applyHunyuan15Defaults(&cfg)
 	applyWanA14BDefaults(&cfg)
+	applyWanAnimate2MLXDefaults(&cfg)
 	if isLtxProfile(cfg.Profile) {
 		cfg.Frames = clampLtxFrames(cfg, cfg.Frames, manifestFrames)
 	}
@@ -1355,9 +1360,12 @@ func buildWanVideoPayload(cfg model.ConfigV2, vcfg model.VideoGenerationConfig, 
 		return wanVideoJobPayload{}, errors.New("prompt is required")
 	}
 
-	// A14B never goes through video-cli --family wan (Wan 2.1 1.3B client) or generate.py.
+	// A14B / Animate-2 MLX never go through video-cli --family wan or CUDA generate.py.
 	if isWanA14BMLXProfile(vcfg.Profile) {
 		return buildWanA14BMLXPayload(cfg, vcfg, modelName, prompt, seed, submittedAt)
+	}
+	if isWanAnimate2MLXProfile(vcfg.Profile) {
+		return buildWanAnimate2MLXPayload(cfg, vcfg, modelName, prompt, seed, submittedAt, keyframeDir, opts)
 	}
 	if isWanA14BCudaProfile(vcfg.Profile) {
 		return buildWanA14BCudaPayload(cfg, vcfg, modelName, prompt, seed, submittedAt, keyframeDir)
@@ -2473,6 +2481,8 @@ func defaultWanTimeout(profile string) int {
 	switch {
 	case isWanA14BMLXProfile(profile):
 		return wanA14BMLXTimeoutSec
+	case isWanAnimate2MLXProfile(profile):
+		return wanAnimate2MLXTimeoutSec
 	case isWanA14BCudaProfile(profile):
 		return wanA14BTimeoutSec
 	case isWanDancerProfile(profile):
@@ -2495,6 +2505,8 @@ func wanInstallProfile(profile string) string {
 	switch {
 	case isWanA14BMLXProfile(profile):
 		return "a14b-mlx"
+	case isWanAnimate2MLXProfile(profile):
+		return "animate2-mlx"
 	case isWanA14BCudaProfile(profile):
 		return "a14b"
 	case isWanDancerProfile(profile):

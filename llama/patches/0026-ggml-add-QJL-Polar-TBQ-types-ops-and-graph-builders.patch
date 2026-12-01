@@ -37,7 +37,7 @@ GGML_FTYPE_MOSTLY_Q4_POLAR = 102 added for GGUF model loading.
  3 files changed, 331 insertions(+), 1 deletion(-)
 
 diff --git a/ggml/include/ggml.h b/ggml/include/ggml.h
-index dc99975..24b3627 100644
+index 4666b82d9..48ace44e9 100644
 --- a/ggml/include/ggml.h
 +++ b/ggml/include/ggml.h
 @@ -260,7 +260,15 @@ extern "C" {
@@ -57,7 +57,7 @@ index dc99975..24b3627 100644
      };
  
      // [TAG_GGML_PREC]
-@@ -316,6 +324,7 @@ extern "C" {
+@@ -317,6 +325,7 @@ extern "C" {
          GGML_FTYPE_MOSTLY_Q1_0    = 27, // except 1d tensors
          GGML_FTYPE_MOSTLY_Q2_0    = 28, // except 1d tensors
          GGML_FTYPE_MOSTLY_F8_E4M3 = 29, // except 1d tensors
@@ -65,7 +65,7 @@ index dc99975..24b3627 100644
      };
  
      // available tensor operations:
-@@ -397,6 +406,10 @@ extern "C" {
+@@ -399,6 +408,10 @@ extern "C" {
  
          GGML_OP_FLASH_ATTN_EXT,
          GGML_OP_FLASH_ATTN_BACK,
@@ -76,9 +76,9 @@ index dc99975..24b3627 100644
          GGML_OP_SSM_CONV,
          GGML_OP_SSM_SCAN,
          GGML_OP_WIN_PART,
-@@ -2288,6 +2301,45 @@ extern "C" {
-            struct ggml_tensor  * d,
-            bool                  masked);
+@@ -2331,6 +2344,45 @@ extern "C" {
+             struct ggml_tensor  * d,
+             bool                  masked);
  
 +    // QJL 1-bit packed-K attention score (cosine-similarity estimator)
 +    GGML_API struct ggml_tensor * ggml_attn_score_qjl(
@@ -123,7 +123,7 @@ index dc99975..24b3627 100644
              struct ggml_context * ctx,
              struct ggml_tensor  * sx,
 diff --git a/ggml/src/ggml-common.h b/ggml/src/ggml-common.h
-index 1dbbe32..d43b54d 100644
+index 1dbbe326d..d43b54d1b 100644
 --- a/ggml/src/ggml-common.h
 +++ b/ggml/src/ggml-common.h
 @@ -255,6 +255,57 @@ typedef struct {
@@ -185,10 +185,10 @@ index 1dbbe32..d43b54d 100644
  typedef struct {
      GGML_EXTENSION union {
 diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
-index cfa2b57..24ca1d3 100644
+index 326ce5f1e..2e19917a6 100644
 --- a/ggml/src/ggml.c
 +++ b/ggml/src/ggml.c
-@@ -963,6 +963,48 @@ static const struct ggml_type_traits type_traits[GGML_TYPE_COUNT] = {
+@@ -965,6 +965,48 @@ static const struct ggml_type_traits type_traits[GGML_TYPE_COUNT] = {
          .type_size                = 0,
          .is_quantized             = false,
      },
@@ -237,7 +237,7 @@ index cfa2b57..24ca1d3 100644
  };
  
  const struct ggml_type_traits * ggml_get_type_traits(enum ggml_type type) {
-@@ -1086,6 +1128,10 @@ static const char * GGML_OP_NAME[GGML_OP_COUNT] = {
+@@ -1088,6 +1130,10 @@ static const char * GGML_OP_NAME[GGML_OP_COUNT] = {
  
      "FLASH_ATTN_EXT",
      "FLASH_ATTN_BACK",
@@ -248,7 +248,7 @@ index cfa2b57..24ca1d3 100644
      "SSM_CONV",
      "SSM_SCAN",
      "WIN_PART",
-@@ -1449,6 +1495,7 @@ enum ggml_type ggml_ftype_to_ggml_type(enum ggml_ftype ftype) {
+@@ -1467,6 +1513,7 @@ enum ggml_type ggml_ftype_to_ggml_type(enum ggml_ftype ftype) {
          case GGML_FTYPE_MOSTLY_Q4_1:          wtype = GGML_TYPE_Q4_1;  break;
          case GGML_FTYPE_MOSTLY_Q1_0:          wtype = GGML_TYPE_Q1_0;  break;
          case GGML_FTYPE_MOSTLY_Q2_0:          wtype = GGML_TYPE_Q2_0;  break;
@@ -256,7 +256,7 @@ index cfa2b57..24ca1d3 100644
          case GGML_FTYPE_MOSTLY_Q5_0:          wtype = GGML_TYPE_Q5_0;  break;
          case GGML_FTYPE_MOSTLY_Q5_1:          wtype = GGML_TYPE_Q5_1;  break;
          case GGML_FTYPE_MOSTLY_Q8_0:          wtype = GGML_TYPE_Q8_0;  break;
-@@ -5600,6 +5647,186 @@ struct ggml_tensor * ggml_flash_attn_back(
+@@ -5745,6 +5792,186 @@ struct ggml_tensor * ggml_flash_attn_back(
      return result;
  }
  

@@ -10,7 +10,7 @@ without TBQ/QJL/Polar aliases, L2 bench legs reject fork profiles.
  1 file changed, 26 insertions(+)
 
 diff --git a/tools/llama-bench/llama-bench.cpp b/tools/llama-bench/llama-bench.cpp
-index 1ddd73c..7b53de6 100644
+index 1ddd73ce8..7b53de6f5 100644
 --- a/tools/llama-bench/llama-bench.cpp
 +++ b/tools/llama-bench/llama-bench.cpp
 @@ -521,6 +521,32 @@ static ggml_type ggml_type_from_name(const std::string & s) {

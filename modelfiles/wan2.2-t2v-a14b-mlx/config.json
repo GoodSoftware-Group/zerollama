@@ -1,0 +1,22 @@
+{
+  "capabilities": ["video_gen"],
+  "modality_backends": { "video_generation": "wan" },
+  "video_generation": {
+    "runner": "wan-cli",
+    "profile": "wan2.2-t2v-a14b-mlx",
+    "vram_tier": "uma",
+    "size": "832x480",
+    "frames": 81,
+    "steps": 40,
+    "precision": "bf16",
+    "quant": "none",
+    "timeout_sec": 14400
+  },
+  "backend_paths": {
+    "wan_a14b_mlx_dir": "~/.zerollama/third_party/wan/Wan2.2-T2V-A14B-MLX",
+    "wan_a14b_mlx_venv": "~/.zerollama/third_party/wan/venv-a14b-mlx"
+  },
+  "architecture": "arm64",
+  "os": "darwin",
+  "rootfs": { "type": "layers", "diff_ids": [] }
+}

@@ -377,7 +377,7 @@ func (m *Model) Capabilities() []model.Capability {
 		return capabilities
 	}
 
-	builtinParser := parsers.ParserForName(m.Config.Parser)
+	builtinParser := parsers.ParserForName(resolveParserName(m))
 	// Check for tools capability
 	v, err := m.Template.Vars()
 	if err != nil {

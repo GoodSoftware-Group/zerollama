@@ -166,7 +166,7 @@ registers `wan2.1-t2v-1.3b` / `wan2.2-ti2v-5b` manifests. Confirm with
 - `zerollama-integration` — generic API contract, sizing, pitfalls
 - `generate-image` — using an image model once it's registered
 - `doctor-model` — verify a model's manifest/blob health after pulling
-- `generate-video` — using a Wan video model once it's registered
+- `generate-video` — using a registered Wan, HunyuanVideo, or LTX video model
 - `model-suggester` — deciding which model to pull in the first place
 - `install-multimedia-model` — pick one music/TTS/STT/image/video option and install only that
 - `remote-model-storage` — keep the canonical tree on another disk

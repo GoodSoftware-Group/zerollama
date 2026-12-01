@@ -1,6 +1,6 @@
 # Prompt reuse (Kinetic ideas in llama.cpp)
 
-**Patches:** [`0162`](../../../llama/patches/0162-server-mark-hybrid-prompts-on-a-256-token-grid.patch)–[`0186`](../../../llama/patches/0186-llama-restore-a-long-prompt-when-the-copy-is-faster-than-running-it.patch) on pin **b12557**
+**Patches:** [`0159`](../../../llama/patches/0159-server-mark-hybrid-prompts-on-a-256-token-grid.patch)–[`0183`](../../../llama/patches/0183-llama-restore-a-long-prompt-when-the-copy-is-faster-than-running-it.patch) on pin **b12847**
 **Source of the ideas:** [Veloresearch/kinetic](https://github.com/Veloresearch/kinetic) — behavior only. The Rust kernels stay there.
 **Findings:** [kinetic-prompt-reuse-findings.md](kinetic-prompt-reuse-findings.md)
 **Pin:** [runtime/LLAMA_CPP_PIN.md](../../../runtime/LLAMA_CPP_PIN.md)
@@ -17,7 +17,7 @@ A single new prompt runs the same Metal, CUDA, or Arc matmul it did before. The 
 
 | Path | What this series does |
 |------|------------------------|
-| **llama-server** built from `vendor/llama-cpp-b12557` after **0186** | Disk and RAM prompt state, cost gate, prefill route, mark grid, session-suffix draft |
+| **llama-server** built from `vendor/llama-cpp-b12847` after **0183** | Disk and RAM prompt state, cost gate, prefill route, mark grid, session-suffix draft |
 | **In-process ggml** (Mac default) | Library pieces compiled into CGO (`src/`): host output shortlist, host-expert cache. The files under `tools/server/` are not in that binary |
 | **Linux serve** | `ZEROLLAMA_LLAMA_SERVER=auto` routes GGUF through llama-server, so the server pieces apply once that binary is rebuilt |
 | **MLX** | Unchanged. `POST /api/prefill` returns **501** |
@@ -121,4 +121,4 @@ Go copies `os.Environ()` into the llama-server process, so an operator export re
 OLLAMA_HOST=127.0.0.1:11435 ZEROLLAMA_LLAMA_SERVER=1 ./zerollama serve
 ```
 
-`LLAMA_CPP_VENDOR_HEAD` is still `6e18bf0`, the commit before **0162**. The vendor checkout that contains the series is `a520b5b` (186 commits past the tag). **Why the stamp file was left:** `apply-patches` treats a matching stamp plus a short commit count as "new patch files still need to be applied." Promoting the stamp early would make a checkout parked on `6e18bf0` look finished. The count check skips a second apply when the checkout is already `a520b5b`.
+`LLAMA_CPP_VENDOR_HEAD` is `a8e8dc6b4`, the patched checkout on **b12847** (184 commits past the tag). `apply-patches` stamps markers when that file matches `HEAD` and the commit count covers `llama/patches/`.

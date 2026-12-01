@@ -12,10 +12,10 @@ Subject: [PATCH] ggml-metal: recoverable nil pipeline + bf16 library gate
  4 files changed, 107 insertions(+), 2 deletions(-)
 
 diff --git a/ggml/src/ggml-metal/ggml-metal-context.m b/ggml/src/ggml-metal/ggml-metal-context.m
-index 45a2c83..57c2534 100644
+index a2cfa90df..4bec066ab 100644
 --- a/ggml/src/ggml-metal/ggml-metal-context.m
 +++ b/ggml/src/ggml-metal/ggml-metal-context.m
-@@ -770,6 +770,13 @@ enum ggml_status ggml_metal_graph_compute(ggml_metal_t ctx, struct ggml_cgraph *
+@@ -815,6 +815,13 @@ enum ggml_status ggml_metal_graph_compute(ggml_metal_t ctx, struct ggml_cgraph *
          }
      }
  
@@ -29,7 +29,7 @@ index 45a2c83..57c2534 100644
      return GGML_STATUS_SUCCESS;
  }
  
-@@ -866,6 +873,10 @@ void ggml_metal_set_n_cb(ggml_metal_t ctx, int n_cb) {
+@@ -911,6 +918,10 @@ void ggml_metal_set_n_cb(ggml_metal_t ctx, int n_cb) {
          for (int idx = 0; idx < ggml_metal_op_n_nodes(ctx_op); ++idx) {
              const int res = ggml_metal_op_encode(ctx_op, idx);
              if (res == 0) {
@@ -41,7 +41,7 @@ index 45a2c83..57c2534 100644
              }
  
 diff --git a/ggml/src/ggml-metal/ggml-metal-device.h b/ggml/src/ggml-metal/ggml-metal-device.h
-index 2c1606e..1ab0138 100644
+index 6a17bfb1b..587602b1d 100644
 --- a/ggml/src/ggml-metal/ggml-metal-device.h
 +++ b/ggml/src/ggml-metal/ggml-metal-device.h
 @@ -80,6 +80,11 @@ void ggml_metal_encoder_debug_group_pop (ggml_metal_encoder_t encoder);
@@ -57,7 +57,7 @@ index 2c1606e..1ab0138 100644
  void ggml_metal_encoder_set_buffer(ggml_metal_encoder_t encoder, struct ggml_metal_buffer_id buffer, int idx);
  
 diff --git a/ggml/src/ggml-metal/ggml-metal-device.m b/ggml/src/ggml-metal/ggml-metal-device.m
-index bd6d9b1..dd6e0eb 100644
+index aa62bd95f..6cbeee970 100644
 --- a/ggml/src/ggml-metal/ggml-metal-device.m
 +++ b/ggml/src/ggml-metal/ggml-metal-device.m
 @@ -33,6 +33,24 @@
@@ -102,7 +102,7 @@ index bd6d9b1..dd6e0eb 100644
      return pipeline.pipeline->obj.maxTotalThreadsPerThreadgroup;
  }
  
-@@ -833,6 +861,12 @@ struct ggml_metal_pipeline_with_params ggml_metal_library_compile_pipeline(ggml_
+@@ -834,6 +862,12 @@ struct ggml_metal_pipeline_with_params ggml_metal_library_compile_pipeline(ggml_
  
  struct ggml_metal_encoder {
      id<MTLComputeCommandEncoder> obj;
@@ -115,7 +115,7 @@ index bd6d9b1..dd6e0eb 100644
  };
  
  ggml_metal_encoder_t ggml_metal_encoder_init(ggml_metal_cmd_buf_t cmd_buf_raw, bool concurrent) {
-@@ -867,22 +901,49 @@ void ggml_metal_encoder_debug_group_pop (ggml_metal_encoder_t encoder) {
+@@ -868,22 +902,49 @@ void ggml_metal_encoder_debug_group_pop (ggml_metal_encoder_t encoder) {
  }
  
  void ggml_metal_encoder_set_pipeline(ggml_metal_encoder_t encoder, struct ggml_metal_pipeline_with_params pipeline) {
@@ -167,7 +167,7 @@ index bd6d9b1..dd6e0eb 100644
      // ref: https://developer.apple.com/documentation/metal/mtlcomputecommandencoder/setthreadgroupmemorylength(_:index:)
      GGML_ASSERT(size % 16 == 0);
  
-@@ -890,14 +951,26 @@ void ggml_metal_encoder_set_threadgroup_memory_size(ggml_metal_encoder_t encoder
+@@ -891,14 +952,26 @@ void ggml_metal_encoder_set_threadgroup_memory_size(ggml_metal_encoder_t encoder
  }
  
  void ggml_metal_encoder_dispatch_threadgroups(ggml_metal_encoder_t encoder, int tg0, int tg1, int tg2, int tptg0, int tptg1, int tptg2) {
@@ -195,10 +195,10 @@ index bd6d9b1..dd6e0eb 100644
  }
  
 diff --git a/ggml/src/ggml-metal/ggml-metal-ops.cpp b/ggml/src/ggml-metal/ggml-metal-ops.cpp
-index 2efc9ed..d32a4d5 100644
+index b08e10061..7ae5d7bca 100644
 --- a/ggml/src/ggml-metal/ggml-metal-ops.cpp
 +++ b/ggml/src/ggml-metal/ggml-metal-ops.cpp
-@@ -549,6 +549,22 @@ int ggml_metal_op_encode(ggml_metal_op_t ctx, int idx) {
+@@ -556,6 +556,22 @@ int ggml_metal_op_encode(ggml_metal_op_t ctx, int idx) {
      }
  
      int res = ggml_metal_op_encode_impl(ctx, idx);

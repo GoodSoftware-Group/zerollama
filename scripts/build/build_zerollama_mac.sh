@@ -155,9 +155,13 @@ _llama_vendor_paths() {
 }
 
 _llama_vendor_patched_ok() {
+  # b12557+ moved the clip hook to mtmd-model.cpp. Older pins still use tools/mtmd/clip.cpp.
   [[ -f "${VENDOR}/CMakeLists.txt" ]] \
     && grep -q 'llama_ollama_compat::translate_metadata' "${VENDOR}/src/llama-model-loader.cpp" \
-    && grep -q 'llama_ollama_compat::translate_clip_metadata' "${VENDOR}/tools/mtmd/clip.cpp"
+    && {
+      grep -q 'llama_ollama_compat::translate_clip_metadata' "${VENDOR}/tools/mtmd/mtmd-model.cpp" 2>/dev/null \
+        || grep -q 'llama_ollama_compat::translate_clip_metadata' "${VENDOR}/tools/mtmd/clip.cpp" 2>/dev/null
+    }
 }
 
 _llama_server_binary_ok() {
@@ -474,3 +478,12 @@ if ((${#GO_TAGS[@]})) && ! strings "${OUT}" | grep -q 'cum_leases'; then
   GOFLAGS=-mod=mod go build -a "${GO_BUILD_ARGS[@]}" .
 fi
 echo ">>> wrote ${OUT} (version ${VERSION}${GO_TAGS:+ tags=${GO_TAGS[*]}})" >&2
+if [[ "$(uname -s)" == Darwin ]] && command -v otool >/dev/null 2>&1; then
+  linked="$(otool -L "${OUT}" | awk '/libpython|Python3\.framework/{print; exit}')"
+  if [[ -n "${linked}" ]]; then
+    echo ">>> linked python:${linked}" >&2
+  fi
+  if [[ "${linked}" == *Versions/3.9* || "${linked}" == *libpython3.9* ]]; then
+    echo ">>> warn: this binary links Python 3.9. The GPU job worker will not start, so video and music jobs cannot run. Create .venv-training (MAC_SETUP_TRAINING=1) and rebuild." >&2
+  fi
+fi

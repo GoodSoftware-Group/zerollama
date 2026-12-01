@@ -125,6 +125,22 @@ func planWanHost(cfg model.VideoGenerationConfig) wanHostPlan {
 		plan.RlimitASGiB = wanRlimitASGiB(plan.HostReserveGiB)
 		return plan
 	}
+	if isWanAnimate2MLXProfile(cfg.Profile) {
+		plan := wanHostPlan{
+			VAECPU:         "0",
+			AllowGPUVAE:    true,
+			MinHostRAMGiB:  wanAnimate2MLXMinHostGiB,
+			OMPThreads:     wanOMPThreads(),
+			HostReserveGiB: wanHostReserveGiB(),
+		}
+		if v := strings.TrimSpace(envconfig.Var("ZEROLLAMA_WAN_MIN_HOST_RAM_GIB")); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > plan.MinHostRAMGiB {
+				plan.MinHostRAMGiB = n
+			}
+		}
+		plan.RlimitASGiB = wanRlimitASGiB(plan.HostReserveGiB)
+		return plan
+	}
 	if isWanA14BCudaProfile(cfg.Profile) {
 		// Both Q4 experts (~9.2 GiB each) stage on CPU before one moves to GPU.
 		plan := wanHostPlan{
@@ -288,6 +304,10 @@ func validateVideoPlan(backend string, cfg model.VideoGenerationConfig, opts map
 			if err := validateWanA14BMLXPlan(cfg, keyframeLabels); err != nil {
 				return err
 			}
+		case isWanAnimate2MLXProfile(cfg.Profile):
+			if err := validateWanAnimate2MLXPlan(cfg, opts); err != nil {
+				return err
+			}
 		case isWanA14BCudaProfile(cfg.Profile):
 			if err := validateWanA14BCudaPlan(cfg, opts, keyframeLabels); err != nil {
 				return err
@@ -362,6 +382,9 @@ func admitVideoHostRAM(backend string, cfg model.VideoGenerationConfig) error {
 	default:
 		if isWanA14BMLXProfile(cfg.Profile) {
 			return admitWanA14BMLXHostRAM(cfg)
+		}
+		if isWanAnimate2MLXProfile(cfg.Profile) {
+			return admitWanAnimate2MLXHostRAM(cfg)
 		}
 		if isWanA14BCudaProfile(cfg.Profile) {
 			if err := admitWanA14BGPU(cfg); err != nil {

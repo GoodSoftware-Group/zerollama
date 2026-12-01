@@ -13,7 +13,7 @@ Co-authored-by: Cursor <cursoragent@cursor.com>
  2 files changed, 12 insertions(+), 4 deletions(-)
 
 diff --git a/ggml/src/ggml-backend-reg.cpp b/ggml/src/ggml-backend-reg.cpp
-index c3bc926..5d08fb8 100644
+index c3bc92679..5d08fb84a 100644
 --- a/ggml/src/ggml-backend-reg.cpp
 +++ b/ggml/src/ggml-backend-reg.cpp
 @@ -121,7 +121,13 @@ struct ggml_backend_registry {
@@ -32,10 +32,10 @@ index c3bc926..5d08fb8 100644
  #ifdef GGML_USE_SYCL
          register_backend(ggml_backend_sycl_reg());
 diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
-index c98278f..0cfd71e 100644
+index 299fbd37a..4ff52b58d 100644
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
-@@ -1196,7 +1196,7 @@ static bool ggml_is_view_op(enum ggml_op op) {
+@@ -1207,7 +1207,7 @@ static bool ggml_is_view_op(enum ggml_op op) {
  #endif
  
  #ifndef GGML_SCHED_MAX_SPLIT_INPUTS
@@ -44,7 +44,7 @@ index c98278f..0cfd71e 100644
  #endif
  
  #ifndef GGML_SCHED_MAX_COPIES
-@@ -2499,8 +2499,10 @@ bool ggml_backend_sched_reserve(ggml_backend_sched_t sched, struct ggml_cgraph *
+@@ -2578,8 +2578,10 @@ bool ggml_backend_sched_reserve(ggml_backend_sched_t sched, struct ggml_cgraph *
          return false;
      }
  

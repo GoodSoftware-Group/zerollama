@@ -4,10 +4,12 @@ package runtimeclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/ollama/ollama/envconfig"
@@ -15,8 +17,8 @@ import (
 )
 
 var (
-	handoffClient          = &http.Client{Timeout: 30 * time.Second}
-	goCoordPushWarnOnce    sync.Once
+	handoffClient       = &http.Client{Timeout: 30 * time.Second}
+	goCoordPushWarnOnce sync.Once
 )
 
 func runtimeBaseURL() string {
@@ -27,11 +29,13 @@ func runtimeBaseURL() string {
 }
 
 // TrainingHandoff asks the Python runtime to release GPU memory (stops llama-server).
-// Why called from training OOM handler: after Go evicts ggml runners, Python subprocess
-// may still hold LLAMA_MODEL weights; handoff clears that VRAM before AckVRAMHeadroom.
+// purpose names the caller (gpu_job:run_script, media_exclusive:music, training_oom, …)
+// so a refused sidecar is not logged as an anonymous training failure.
+// Why called from a GPU job submit: after Go evicts ggml runners, a Python subprocess
+// may still hold llama-server weights; handoff clears that VRAM.
 // Operators also POST /internal/training-handoff manually; use /internal/inference/resume
 // to run runtime generate again (see docs/runbooks/testing-smoke.md).
-func TrainingHandoff(ctx context.Context) {
+func TrainingHandoff(ctx context.Context, purpose string) {
 	base := runtimeBaseURL()
 	if base == "" {
 		return
@@ -39,18 +43,58 @@ func TrainingHandoff(ctx context.Context) {
 	url := strings.TrimSuffix(base, "/") + "/internal/training-handoff"
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, nil)
 	if err != nil {
-		slog.Debug("runtime handoff: build request", "error", err)
+		slog.Debug("runtime handoff: build request", "error", err, "purpose", purpose)
 		return
 	}
 	resp, err := handoffClient.Do(req)
 	if err != nil {
-		slog.Warn("runtime handoff: request failed", "error", err)
+		logRuntimeHandoffFailure(url, purpose, err)
 		return
 	}
 	resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		slog.Warn("runtime handoff: unexpected status", "status", resp.StatusCode)
+		slog.Warn("runtime handoff: unexpected status", "status", resp.StatusCode, "purpose", purpose, "url", url)
 	}
+}
+
+// One refused sidecar produces several handoffs in the same submit (job queue, then
+// the exclusive hold, then the training-gpu block). Log the first; keep the rest quiet.
+var (
+	handoffFailMu  sync.Mutex
+	handoffFailKey string
+	handoffFailAt  time.Time
+)
+
+func logRuntimeHandoffFailure(url, purpose string, err error) {
+	refused := errors.Is(err, syscall.ECONNREFUSED) || strings.Contains(err.Error(), "connection refused")
+	key := url
+	if refused {
+		key += "|refused"
+	} else {
+		key += "|" + err.Error()
+	}
+	handoffFailMu.Lock()
+	repeat := key == handoffFailKey && time.Since(handoffFailAt) < 2*time.Second
+	if !repeat {
+		handoffFailKey = key
+		handoffFailAt = time.Now()
+	}
+	handoffFailMu.Unlock()
+
+	msg := "runtime handoff: request failed"
+	attrs := []any{"url", url, "error", err}
+	if purpose != "" {
+		attrs = append(attrs, "purpose", purpose)
+	}
+	if refused {
+		msg = "runtime handoff: python runtime is not listening"
+		attrs = append(attrs, "detail", "the inference sidecar is down, so nothing was released there")
+	}
+	if repeat {
+		slog.Debug(msg, attrs...)
+		return
+	}
+	slog.Warn(msg, attrs...)
 }
 
 // PushGoCoordination updates Python /health with Go-side training defer and policy flags.

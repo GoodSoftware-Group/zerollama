@@ -32,7 +32,7 @@ func TestFinalizeInferenceCoordinationClearsMirror(t *testing.T) {
 	defer cancel()
 	sched := InitScheduler(schedCtx)
 	s := &Server{sched: sched}
-	sched.PauseNewLoads()
+	sched.PauseNewLoads("test")
 
 	s.finalizeInferenceCoordination(context.Background())
 

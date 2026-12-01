@@ -125,6 +125,12 @@ func rendererForName(name string) Renderer {
 		return &GlimmerRenderer{useImgTags: RenderImgTags}
 	case "harmony":
 		return &HarmonyRenderer{}
+	case "bailing":
+		return &BailingRenderer{}
+	case "raon":
+		return &RaonRenderer{}
+	case "inkling":
+		return &InklingRenderer{}
 	default:
 		return nil
 	}

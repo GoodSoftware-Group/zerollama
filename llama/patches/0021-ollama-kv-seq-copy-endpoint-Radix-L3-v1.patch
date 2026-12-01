@@ -17,10 +17,10 @@ Subject: [PATCH] ollama: kv seq-copy endpoint (Radix L3 v1)
  create mode 100644 tools/server/server.cpp.rej
 
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 8980edf..7156af7 100644
+index f9df6c9ca..f2ebdc926 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -3351,6 +3351,53 @@ private:
+@@ -3363,6 +3363,53 @@ private:
                      res->n_erased = n_erased;
                      queue_results.send(std::move(res));
                  } break;
@@ -74,7 +74,7 @@ index 8980edf..7156af7 100644
              case SERVER_TASK_TYPE_GET_LORA:
                  {
                      // TODO @ngxson : make lora_adapters a dedicated member of server_context
-@@ -5881,6 +5928,10 @@ void server_routes::init_routes() {
+@@ -5896,6 +5943,10 @@ void server_routes::init_routes() {
          return res;
      };
  
@@ -85,7 +85,7 @@ index 8980edf..7156af7 100644
      this->get_props = [this](const server_http_req &) {
          auto res = create_response(true);
          // note: do NOT use ctx_server here, this endpoint must be accessible during sleep
-@@ -6763,6 +6814,45 @@ std::unique_ptr<server_res_generator> server_routes::handle_slots_erase(const se
+@@ -6778,6 +6829,45 @@ std::unique_ptr<server_res_generator> server_routes::handle_slots_erase(const se
      return res;
  }
  
@@ -132,7 +132,7 @@ index 8980edf..7156af7 100644
      auto res = create_response();
      if (!params.embedding) {
 diff --git a/tools/server/server-context.h b/tools/server/server-context.h
-index 2c91d53..2b34ba4 100644
+index 2c91d53a4..2b34ba410 100644
 --- a/tools/server/server-context.h
 +++ b/tools/server/server-context.h
 @@ -117,6 +117,7 @@ struct server_routes {
@@ -145,7 +145,7 @@ index 2c91d53..2b34ba4 100644
      server_http_context::handler_t post_infill;
 diff --git a/tools/server/server-context.h.rej b/tools/server/server-context.h.rej
 new file mode 100644
-index 0000000..c314d68
+index 000000000..c314d688a
 --- /dev/null
 +++ b/tools/server/server-context.h.rej
 @@ -0,0 +1,9 @@
@@ -159,10 +159,10 @@ index 0000000..c314d68
 +     std::unique_ptr<server_res_generator> handle_count_tokens(const server_http_req & req, task_response_type res_type);
 + 
 diff --git a/tools/server/server-task.cpp b/tools/server/server-task.cpp
-index 9b2ba5a..2a67c3c 100644
+index 595e57ffb..326d62e00 100644
 --- a/tools/server/server-task.cpp
 +++ b/tools/server/server-task.cpp
-@@ -1698,6 +1698,19 @@ json server_task_result_slot_erase::to_json() {
+@@ -1704,6 +1704,19 @@ json server_task_result_slot_erase::to_json() {
      };
  }
  
@@ -183,7 +183,7 @@ index 9b2ba5a..2a67c3c 100644
  // server_task_result_get_lora
  //
 diff --git a/tools/server/server-task.h b/tools/server/server-task.h
-index 234cd36..ce73e03 100644
+index 234cd36e1..ce73e03d7 100644
 --- a/tools/server/server-task.h
 +++ b/tools/server/server-task.h
 @@ -196,6 +196,8 @@ struct server_task {
@@ -212,7 +212,7 @@ index 234cd36..ce73e03 100644
          common_adapter_lora_info info;
 diff --git a/tools/server/server-task.h.rej b/tools/server/server-task.h.rej
 new file mode 100644
-index 0000000..8a051d5
+index 000000000..8a051d593
 --- /dev/null
 +++ b/tools/server/server-task.h.rej
 @@ -0,0 +1,9 @@
@@ -227,7 +227,7 @@ index 0000000..8a051d5
 + };
 diff --git a/tools/server/server.cpp.rej b/tools/server/server.cpp.rej
 new file mode 100644
-index 0000000..9b749a6
+index 000000000..9b749a66a
 --- /dev/null
 +++ b/tools/server/server.cpp.rej
 @@ -0,0 +1,9 @@

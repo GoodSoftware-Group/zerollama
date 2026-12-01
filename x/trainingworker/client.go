@@ -32,10 +32,11 @@ import (
 )
 
 // VRAMEvictor is implemented by server.Scheduler for inference-first VRAM coordination.
+// Pause and resume take a reason label so the scheduler log names the holder.
 type VRAMEvictor interface {
-	PauseNewLoads()
+	PauseNewLoads(reason string)
 	UnloadAllRunners()
-	ResumeLoads()
+	ResumeLoads(reason string)
 }
 
 // InferenceSubmitGuard rejects training job submit when inference is still busy (T6).
@@ -110,7 +111,7 @@ func Start(ctx context.Context, evictor VRAMEvictor) (*Client, error) {
 		if evictor == nil {
 			return
 		}
-		vram.PrepareForTraining(context.Background(), evictor)
+		vram.PrepareForTraining(context.Background(), evictor, vram.PauseReasonTrainingOOM)
 		pyembed.AckVRAMHeadroom(jobID)
 	})
 	if err := pyembed.InitEmbeddedPython(repo); err != nil {
@@ -215,7 +216,7 @@ func (c *Client) submitTrainingDirect(ctx context.Context, kind string, payload 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	vram.PrepareForTraining(ctx, c.evictor)
+	vram.PrepareForTraining(ctx, c.evictor, vram.PauseReasonGPUJob(kind))
 	pl := string(payload)
 	if pl == "" || pl == "null" {
 		pl = "{}"

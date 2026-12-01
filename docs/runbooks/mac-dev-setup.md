@@ -44,11 +44,23 @@ Require runtime inprocess (`libllama`):
 MAC_SETUP_LLAMA_OPTIONAL=0 ./scripts/runtime/dev_bootstrap.sh
 ```
 
-For MPS LoRA training deps:
+For MPS LoRA training deps, and so a later video or music install can use the GPU job worker:
 
 ```bash
 MAC_SETUP_TRAINING=1 ./scripts/runtime/dev_bootstrap.sh
 ```
+
+That creates `.venv-training` before the link. The binary then uses that venv's Python 3.11. A build that happens first stays on Xcode's Python 3.9, and `POST /v1/videos` and `POST /v1/audio/generations` cannot start.
+
+Video, music, and image are not part of this bootstrap. When you want them:
+
+| Want | Install | Then |
+|------|---------|------|
+| Song | `uv venv --python 3.11 .venv-music` and the mlx-audio pin in [music-c.md](../design/media/music-c.md), then `./scripts/audio/register_music3_models.sh` | `POST /v1/audio/generations` |
+| Mac video | `./scripts/video/install_ltx_mlx.sh` and its register script | `POST /v1/videos` |
+| Image | `zerollama pull` an image model (in-process MLX, no extra venv) | `POST /v1/images/generations` |
+
+Restart `zerollama serve` after the first media install so the job worker is the rebuilt binary. Speech TTS (Piper, Kokoro) is a different install from Music 3.
 
 ---
 

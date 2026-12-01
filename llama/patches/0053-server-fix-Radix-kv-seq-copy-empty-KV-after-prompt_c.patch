@@ -12,10 +12,10 @@ Match copy_state_to (-1,-1 seq_rm/cp), verify pos_min, trim to pos_end, and clea
  1 file changed, 27 insertions(+), 6 deletions(-)
 
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 7916cb3..137fe36 100644
+index 3c5f7d546..d32d443a3 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -3430,15 +3430,36 @@ private:
+@@ -3442,15 +3442,36 @@ private:
                          break;
                      }
  

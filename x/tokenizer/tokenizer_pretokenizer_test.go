@@ -16,6 +16,22 @@ const rightAlignedDigitsPretokenizer = `{
   ]
 }`
 
+const qwenPretokenizer = `{
+  "type": "Sequence",
+  "pretokenizers": [
+    {"type":"Split","pattern":{"Regex":" ?[\u4e00-\u9fa5\u3040-\u309f\u30a0-\u30ff]+| ?(?:(?:(?![\u4e00-\u9fa5\u3040-\u309f\u30a0-\u30ff])\\p{L})\\p{M}*)+(?: (?:(?:(?![\u4e00-\u9fa5\u3040-\u309f\u30a0-\u30ff])\\p{L})\\p{M}*)+)*|\\p{N}{1,3}(?=(?:\\p{N}{3})*(?!\\p{N}))| ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"},"behavior":"Isolated","invert":false},
+    {"type":"ByteLevel","add_prefix_space":false,"trim_offsets":true,"use_regex":false}
+  ]
+}`
+
+const lingPretokenizer = `{
+  "type": "Sequence",
+  "pretokenizers": [
+    {"type":"Split","pattern":{"Regex":"'(?i:[sdmt]|ll|ve|re)|[^\\r\\n\\p{L}\\p{N}]?+\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]++[\\r\\n]*|\\s*[\\r\\n]|\\s+(?!\\S)|\\s+"},"behavior":"Isolated","invert":false},
+    {"type":"ByteLevel","add_prefix_space":false,"trim_offsets":true,"use_regex":false}
+  ]
+}`
+
 const mergedNewlinesPretokenizer = `{
   "type": "Sequence",
   "pretokenizers": [
@@ -53,6 +69,13 @@ func TestPretokenizerSplits(t *testing.T) {
 		{"digits combining mark", rightAlignedDigitsPretokenizer, "1234́", []string{"123", "4", "́"}},
 		{"Unicode digits", rightAlignedDigitsPretokenizer, "١٢٣٤", []string{"١", "٢٣٤"}},
 		{"digit joiner", rightAlignedDigitsPretokenizer, "1234\u200d", []string{"1", "234", "\u200d"}},
+		{"qwen digits", qwenPretokenizer, "1234567", []string{"1", "234", "567"}},
+		{"qwen digits before a letter", qwenPretokenizer, "1234abc", []string{"1", "234", "abc"}},
+		{"qwen words", qwenPretokenizer, "hello world", []string{"hello world"}},
+		{"qwen cjk", qwenPretokenizer, "hello 世界", []string{"hello", " 世界"}},
+		{"qwen kana", qwenPretokenizer, "aあ", []string{"a", "あ"}},
+		{"gpt contractions", lingPretokenizer, "'s", []string{"'s"}},
+		{"gpt words", lingPretokenizer, "hello world", []string{"hello", " world"}},
 		{"newline stage 'a\\n\\nb'", mergedNewlinesPretokenizer, "a\n\nb", []string{"a", "\n\n", "b"}},
 		{"newline stage 'a\\r\\n\\r\\n'", mergedNewlinesPretokenizer, "a\r\n\r\n", []string{"a", "\r\n\r\n"}},
 		{"newline stage 'a\\n\\n 1'", mergedNewlinesPretokenizer, "a\n\n 1", []string{"a", "\n\n", " ", "1"}},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
@@ -34,24 +35,31 @@ func videoExclusiveRequested(opts map[string]any) bool {
 	return true
 }
 
-// acquireVideoExclusiveGPU holds fulfillment=exclusive + training VRAM block until the
-// run_script job reaches a terminal status. Safe to call for already-tracked job IDs.
+// acquireVideoExclusiveGPU holds fulfillment=exclusive + a GPU block until the
+// video run_script job reaches a terminal status. Safe to call for already-tracked job IDs.
 func (s *Server) acquireVideoExclusiveGPU(ctx context.Context, jobID string) {
+	s.acquireMediaExclusiveGPU(ctx, "video", jobID)
+}
+
+// acquireMediaExclusiveGPU is the video lease for any long GPU child (video or music).
+// surface is the log and pause label: "video" or "music".
+func (s *Server) acquireMediaExclusiveGPU(ctx context.Context, surface, jobID string) {
 	jobID = strings.TrimSpace(jobID)
+	surface = normalizeMediaSurface(surface)
 	if s == nil || jobID == "" || strings.HasPrefix(jobID, "defer-") {
 		return
 	}
 
 	s.videoExclusiveMu.Lock()
 	if s.videoExclusiveJobs == nil {
-		s.videoExclusiveJobs = make(map[string]struct{})
+		s.videoExclusiveJobs = make(map[string]string)
 	}
 	if _, exists := s.videoExclusiveJobs[jobID]; exists {
 		s.videoExclusiveMu.Unlock()
 		return
 	}
 	first := len(s.videoExclusiveJobs) == 0
-	s.videoExclusiveJobs[jobID] = struct{}{}
+	s.videoExclusiveJobs[jobID] = surface
 	s.videoExclusiveMu.Unlock()
 
 	// WHY async: beginVideoExclusiveHold waits up to 2m for fulfillment + PrepareForTraining
@@ -60,18 +68,28 @@ func (s *Server) acquireVideoExclusiveGPU(ctx context.Context, jobID string) {
 	// working. Return 202 immediately; exclusive + watch run in the background.
 	go func() {
 		if first {
-			s.beginVideoExclusiveHold(context.Background(), jobID)
+			s.beginVideoExclusiveHold(context.Background(), surface, jobID)
 		}
 		s.watchVideoExclusiveJob(jobID)
 	}()
 	_ = ctx
 }
 
-func (s *Server) beginVideoExclusiveHold(ctx context.Context, jobID string) {
+func normalizeMediaSurface(surface string) string {
+	surface = strings.ToLower(strings.TrimSpace(surface))
+	if surface == "" {
+		return "media"
+	}
+	return surface
+}
+
+func (s *Server) beginVideoExclusiveHold(ctx context.Context, surface, jobID string) {
 	if s == nil {
 		return
 	}
-	sessionKey := "video:exclusive:" + jobID
+	surface = normalizeMediaSurface(surface)
+	sessionKey := surface + ":exclusive:" + jobID
+	reason := vram.PauseReasonMedia(surface)
 	var releaseFulfill func()
 	if s.sched != nil {
 		// Wait briefly for any other fulfillment; then claim exclusive.
@@ -80,10 +98,10 @@ func (s *Server) beginVideoExclusiveHold(ctx context.Context, jobID string) {
 		cancel()
 		releaseFulfill = s.sched.mlxGate.beginFulfillment(videoExclusiveModelKey, sessionKey, fulfillmentBenchmark)
 		// Force-evict chat runners (including pins) — soft unload leaves gemma resident.
-		vram.PrepareForTraining(ctx, s.sched)
+		vram.PrepareForTraining(ctx, s.sched, reason)
 	} else {
 		releaseFulfill = func() {}
-		vram.PrepareForTraining(ctx, nil)
+		vram.PrepareForTraining(ctx, nil, reason)
 	}
 
 	s.videoExclusiveMu.Lock()
@@ -91,13 +109,15 @@ func (s *Server) beginVideoExclusiveHold(ctx context.Context, jobID string) {
 	s.videoExclusiveMu.Unlock()
 
 	// WHY force block even when OccupiesGPU already true: keep SetTrainingGPUBusy /
-	// PauseNewLoads latched across health TTL gaps while Wan's child still holds CUDA.
+	// PauseNewLoads latched across health TTL gaps while the child still holds the GPU.
 	s.syncTrainingVRAMCoordination(ctx, true)
 	s.updateSchedInferencePauses(ctx)
 
-	slog.Info("video exclusive GPU hold begin",
+	slog.Info("exclusive GPU hold begin",
+		"surface", surface,
 		"job_id", jobID,
 		"session_key", sessionKey,
+		"detail", "new chat loads wait until this job finishes",
 	)
 }
 
@@ -108,7 +128,8 @@ func (s *Server) releaseVideoExclusiveGPU(jobID string) {
 	}
 
 	s.videoExclusiveMu.Lock()
-	if _, ok := s.videoExclusiveJobs[jobID]; !ok {
+	surface, ok := s.videoExclusiveJobs[jobID]
+	if !ok {
 		s.videoExclusiveMu.Unlock()
 		return
 	}
@@ -134,7 +155,40 @@ func (s *Server) releaseVideoExclusiveGPU(jobID string) {
 	}
 	s.syncTrainingVRAMCoordination(ctx, busy)
 	s.updateSchedInferencePauses(ctx)
-	slog.Info("video exclusive GPU hold end", "job_id", jobID, "training_still_busy", busy)
+	slog.Info("exclusive GPU hold end",
+		"surface", normalizeMediaSurface(surface),
+		"job_id", jobID,
+		"training_still_busy", busy,
+	)
+}
+
+func (s *Server) mediaExclusiveSurfaces() []string {
+	if s == nil {
+		return nil
+	}
+	s.videoExclusiveMu.Lock()
+	defer s.videoExclusiveMu.Unlock()
+	seen := map[string]struct{}{}
+	var out []string
+	for _, surface := range s.videoExclusiveJobs {
+		surface = normalizeMediaSurface(surface)
+		if _, ok := seen[surface]; ok {
+			continue
+		}
+		seen[surface] = struct{}{}
+		out = append(out, surface)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (s *Server) mediaExclusiveSurface(jobID string) string {
+	if s == nil {
+		return "media"
+	}
+	s.videoExclusiveMu.Lock()
+	defer s.videoExclusiveMu.Unlock()
+	return normalizeMediaSurface(s.videoExclusiveJobs[jobID])
 }
 
 func (s *Server) videoExclusiveActive() bool {
@@ -153,7 +207,7 @@ func (s *Server) watchVideoExclusiveJob(jobID string) {
 	defer ticker.Stop()
 	for {
 		if time.Now().After(deadline) {
-			slog.Warn("video exclusive hold timed out", "job_id", jobID)
+			slog.Warn("exclusive GPU hold timed out", "job_id", jobID, "surface", s.mediaExclusiveSurface(jobID))
 			return
 		}
 		s.videoExclusiveMu.Lock()

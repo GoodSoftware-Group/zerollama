@@ -67,12 +67,12 @@ files; fattn TBQ instances added via explicit glob.
  create mode 100644 ggml/src/ggml-cuda/turboquant.cuh
 
 diff --git a/ggml/src/ggml-cuda/CMakeLists.txt b/ggml/src/ggml-cuda/CMakeLists.txt
-index dcb3805..a6770b3 100644
+index 00d115619..dca00a829 100644
 --- a/ggml/src/ggml-cuda/CMakeLists.txt
 +++ b/ggml/src/ggml-cuda/CMakeLists.txt
-@@ -127,6 +127,9 @@ if (CUDAToolkit_FOUND)
+@@ -123,6 +123,9 @@ if (CUDAToolkit_FOUND)
  
-     ggml_cuda_fattn_vec_instances(${CMAKE_CURRENT_SOURCE_DIR} SRCS)
+     ggml_cuda_fattn_instances(${CMAKE_CURRENT_SOURCE_DIR} SRCS)
      list(APPEND GGML_SOURCES_CUDA ${SRCS})
 +    # zerollama: TBQ fattn-vec instances (not in ggml_cuda_fattn_vec_instances FA_TYPES)
 +    file(GLOB SRCS_TBQ "template-instances/fattn-vec*tbq*.cu")
@@ -80,7 +80,7 @@ index dcb3805..a6770b3 100644
  
      ggml_add_backend_library(ggml-cuda
                               ${GGML_HEADERS_CUDA}
-@@ -163,6 +166,25 @@ if (CUDAToolkit_FOUND)
+@@ -159,6 +162,25 @@ if (CUDAToolkit_FOUND)
          target_link_libraries(ggml-cuda PRIVATE CCCL::CCCL)
      endif()
  
@@ -108,7 +108,7 @@ index dcb3805..a6770b3 100644
              # As of 12.3.1 CUDA Toolkit for Windows does not offer a static cublas library
 diff --git a/ggml/src/ggml-cuda/fused-attn-qjl-polar.cu b/ggml/src/ggml-cuda/fused-attn-qjl-polar.cu
 new file mode 100644
-index 0000000..0b17daa
+index 000000000..0b17daa0d
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/fused-attn-qjl-polar.cu
 @@ -0,0 +1,212 @@
@@ -326,7 +326,7 @@ index 0000000..0b17daa
 +#endif // GGML_CUDA_FUSED_ATTN_QJL
 diff --git a/ggml/src/ggml-cuda/fused-attn-qjl-tbq.cu b/ggml/src/ggml-cuda/fused-attn-qjl-tbq.cu
 new file mode 100644
-index 0000000..82bcdf7
+index 000000000..82bcdf702
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/fused-attn-qjl-tbq.cu
 @@ -0,0 +1,322 @@
@@ -654,7 +654,7 @@ index 0000000..82bcdf7
 +#endif // GGML_CUDA_FUSED_ATTN_QJL
 diff --git a/ggml/src/ggml-cuda/fused-attn.cu b/ggml/src/ggml-cuda/fused-attn.cu
 new file mode 100644
-index 0000000..c1e74cd
+index 000000000..c1e74cdaf
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/fused-attn.cu
 @@ -0,0 +1,157 @@
@@ -817,7 +817,7 @@ index 0000000..c1e74cd
 +#endif // GGML_CUDA_FUSED_ATTN_QJL
 diff --git a/ggml/src/ggml-cuda/fused-attn.cuh b/ggml/src/ggml-cuda/fused-attn.cuh
 new file mode 100644
-index 0000000..dcec3c5
+index 000000000..dcec3c514
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/fused-attn.cuh
 @@ -0,0 +1,44 @@
@@ -867,7 +867,7 @@ index 0000000..dcec3c5
 +#endif // GGML_CUDA_FUSED_ATTN_QJL
 diff --git a/ggml/src/ggml-cuda/polar-set-rows.cuh b/ggml/src/ggml-cuda/polar-set-rows.cuh
 new file mode 100644
-index 0000000..2ecc803
+index 000000000..2ecc803d5
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/polar-set-rows.cuh
 @@ -0,0 +1,97 @@
@@ -970,7 +970,7 @@ index 0000000..2ecc803
 +#endif // GGML_CUDA_POLARQUANT
 diff --git a/ggml/src/ggml-cuda/polarquant.cu b/ggml/src/ggml-cuda/polarquant.cu
 new file mode 100644
-index 0000000..24723a2
+index 000000000..24723a27c
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/polarquant.cu
 @@ -0,0 +1,431 @@
@@ -1407,7 +1407,7 @@ index 0000000..24723a2
 +#endif // GGML_CUDA_POLARQUANT
 diff --git a/ggml/src/ggml-cuda/polarquant.cuh b/ggml/src/ggml-cuda/polarquant.cuh
 new file mode 100644
-index 0000000..5acc7a6
+index 000000000..5acc7a683
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/polarquant.cuh
 @@ -0,0 +1,80 @@
@@ -1493,7 +1493,7 @@ index 0000000..5acc7a6
 +#endif // GGML_CUDA_POLARQUANT
 diff --git a/ggml/src/ggml-cuda/qjl-set-rows.cuh b/ggml/src/ggml-cuda/qjl-set-rows.cuh
 new file mode 100644
-index 0000000..b1f3bfb
+index 000000000..b1f3bfbba
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/qjl-set-rows.cuh
 @@ -0,0 +1,50 @@
@@ -1549,7 +1549,7 @@ index 0000000..b1f3bfb
 +#endif // GGML_CUDA_QJL
 diff --git a/ggml/src/ggml-cuda/qjl.cu b/ggml/src/ggml-cuda/qjl.cu
 new file mode 100644
-index 0000000..812c402
+index 000000000..812c4024d
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/qjl.cu
 @@ -0,0 +1,387 @@
@@ -1942,7 +1942,7 @@ index 0000000..812c402
 +#endif // GGML_CUDA_QJL
 diff --git a/ggml/src/ggml-cuda/qjl.cuh b/ggml/src/ggml-cuda/qjl.cuh
 new file mode 100644
-index 0000000..36ebf9e
+index 000000000..36ebf9edd
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/qjl.cuh
 @@ -0,0 +1,96 @@
@@ -2044,7 +2044,7 @@ index 0000000..36ebf9e
 +#endif // GGML_CUDA_QJL
 diff --git a/ggml/src/ggml-cuda/template-instances/fattn-vec-instance-tbq3_0-tbq3_0.cu b/ggml/src/ggml-cuda/template-instances/fattn-vec-instance-tbq3_0-tbq3_0.cu
 new file mode 100644
-index 0000000..eebeca9
+index 000000000..eebeca996
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/template-instances/fattn-vec-instance-tbq3_0-tbq3_0.cu
 @@ -0,0 +1,7 @@
@@ -2057,7 +2057,7 @@ index 0000000..eebeca9
 +DECL_FATTN_VEC_CASE(256, GGML_TYPE_TBQ3_0, GGML_TYPE_TBQ3_0);
 diff --git a/ggml/src/ggml-cuda/template-instances/fattn-vec-instance-tbq3_0-tbq4_0.cu b/ggml/src/ggml-cuda/template-instances/fattn-vec-instance-tbq3_0-tbq4_0.cu
 new file mode 100644
-index 0000000..da32734
+index 000000000..da32734df
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/template-instances/fattn-vec-instance-tbq3_0-tbq4_0.cu
 @@ -0,0 +1,7 @@
@@ -2070,7 +2070,7 @@ index 0000000..da32734
 +DECL_FATTN_VEC_CASE(256, GGML_TYPE_TBQ3_0, GGML_TYPE_TBQ4_0);
 diff --git a/ggml/src/ggml-cuda/template-instances/fattn-vec-instance-tbq4_0-tbq3_0.cu b/ggml/src/ggml-cuda/template-instances/fattn-vec-instance-tbq4_0-tbq3_0.cu
 new file mode 100644
-index 0000000..bf93166
+index 000000000..bf93166d9
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/template-instances/fattn-vec-instance-tbq4_0-tbq3_0.cu
 @@ -0,0 +1,7 @@
@@ -2083,7 +2083,7 @@ index 0000000..bf93166
 +DECL_FATTN_VEC_CASE(256, GGML_TYPE_TBQ4_0, GGML_TYPE_TBQ3_0);
 diff --git a/ggml/src/ggml-cuda/template-instances/fattn-vec-instance-tbq4_0-tbq4_0.cu b/ggml/src/ggml-cuda/template-instances/fattn-vec-instance-tbq4_0-tbq4_0.cu
 new file mode 100644
-index 0000000..efa5e42
+index 000000000..efa5e425e
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/template-instances/fattn-vec-instance-tbq4_0-tbq4_0.cu
 @@ -0,0 +1,7 @@
@@ -2096,7 +2096,7 @@ index 0000000..efa5e42
 +DECL_FATTN_VEC_CASE(256, GGML_TYPE_TBQ4_0, GGML_TYPE_TBQ4_0);
 diff --git a/ggml/src/ggml-cuda/turbo-tcq-codebook.h b/ggml/src/ggml-cuda/turbo-tcq-codebook.h
 new file mode 100644
-index 0000000..70c312a
+index 000000000..70c312a51
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/turbo-tcq-codebook.h
 @@ -0,0 +1,77 @@
@@ -2179,7 +2179,7 @@ index 0000000..70c312a
 +};
 diff --git a/ggml/src/ggml-cuda/turbo-tcq.cu b/ggml/src/ggml-cuda/turbo-tcq.cu
 new file mode 100644
-index 0000000..7c3e4ad
+index 000000000..7c3e4adbb
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/turbo-tcq.cu
 @@ -0,0 +1,233 @@
@@ -2418,7 +2418,7 @@ index 0000000..7c3e4ad
 +#endif // GGML_CUDA_TBQ3_TCQ
 diff --git a/ggml/src/ggml-cuda/turbo-tcq.cuh b/ggml/src/ggml-cuda/turbo-tcq.cuh
 new file mode 100644
-index 0000000..525b134
+index 000000000..525b134d0
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/turbo-tcq.cuh
 @@ -0,0 +1,61 @@
@@ -2485,7 +2485,7 @@ index 0000000..525b134
 +#endif // GGML_CUDA_TBQ3_TCQ
 diff --git a/ggml/src/ggml-cuda/turboquant.cuh b/ggml/src/ggml-cuda/turboquant.cuh
 new file mode 100644
-index 0000000..4734488
+index 000000000..4734488a0
 --- /dev/null
 +++ b/ggml/src/ggml-cuda/turboquant.cuh
 @@ -0,0 +1,196 @@

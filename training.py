@@ -1653,11 +1653,18 @@ def run_local_script(request: Dict[str, Any]) -> Dict[str, Any]:
                     flush=True,
                 )
             else:
+                stdout = "\n".join(stdout_lines).strip()
+                err = f"Script exited with code {return_code}"
+                if stdout:
+                    # Last lines are the traceback or the wrapper's own message.
+                    # The HTTP status used to keep only the exit code.
+                    tail = stdout[-600:]
+                    err = f"{err}: {tail}"
                 return {
                     "status": "error",
-                    "error": f"Script exited with code {return_code}",
+                    "error": err,
                     "return_code": return_code,
-                    "stdout": "\n".join(stdout_lines),
+                    "stdout": stdout,
                 }
 
         STATE.send_progress(100.0, "Script completed successfully")

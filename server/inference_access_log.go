@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,10 +21,11 @@ import (
 const inferenceAccessLogKey = "inference_access_log"
 
 type inferenceQueueSnapshot struct {
-	GgmlPending     int
-	GgmlActive      int
-	GgmlLoaded      int
-	GgmlLoadsPaused bool
+	GgmlPending          int
+	GgmlActive           int
+	GgmlLoaded           int
+	GgmlLoadsPaused      bool
+	GgmlLoadPauseReasons []string
 }
 
 type inferenceAccessMeta struct {
@@ -64,16 +66,29 @@ func (s *Server) inferenceQueueSnapshot() inferenceQueueSnapshot {
 	}
 	snap.GgmlPending, snap.GgmlActive, snap.GgmlLoaded = s.sched.InferenceBacklog()
 	snap.GgmlLoadsPaused = s.sched.loadsPaused.Load()
+	snap.GgmlLoadPauseReasons = s.sched.LoadPauseReasons()
 	return snap
 }
 
+func inferenceQueueChanged(a, b inferenceQueueSnapshot) bool {
+	return a.GgmlPending != b.GgmlPending ||
+		a.GgmlActive != b.GgmlActive ||
+		a.GgmlLoaded != b.GgmlLoaded ||
+		a.GgmlLoadsPaused != b.GgmlLoadsPaused ||
+		!slices.Equal(a.GgmlLoadPauseReasons, b.GgmlLoadPauseReasons)
+}
+
 func inferenceQueueLogAttrs(snap inferenceQueueSnapshot) []any {
-	return []any{
+	attrs := []any{
 		"ggml_pending", snap.GgmlPending,
 		"ggml_active", snap.GgmlActive,
 		"ggml_loaded", snap.GgmlLoaded,
 		"ggml_loads_paused", snap.GgmlLoadsPaused,
 	}
+	if len(snap.GgmlLoadPauseReasons) > 0 {
+		attrs = append(attrs, "ggml_load_pause_reasons", snap.GgmlLoadPauseReasons, "detail", describeLoadPauses(snap.GgmlLoadPauseReasons))
+	}
+	return attrs
 }
 
 func (s *Server) inferenceAccessLogMiddleware(route string) gin.HandlerFunc {
@@ -360,7 +375,7 @@ func (m *inferenceAccessMeta) logResponseOut(status int, queueOut inferenceQueue
 		attrs = append(attrs, "client_ip", m.clientIP)
 	}
 	attrs = append(attrs, inferenceQueueLogAttrs(queueOut)...)
-	if m.queueIn != queueOut {
+	if inferenceQueueChanged(m.queueIn, queueOut) {
 		attrs = append(attrs,
 			"ggml_pending_in", m.queueIn.GgmlPending,
 			"ggml_active_in", m.queueIn.GgmlActive,

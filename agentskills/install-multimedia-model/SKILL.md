@@ -204,6 +204,9 @@ curl -s http://127.0.0.1:11434/api/tags | grep -i z-image
 |---|---|---|---|
 | Wan 2.1 1.3B (`wan2.1-t2v-1.3b`) | Smaller Wan | Mac/CUDA via install script | **Default** first T2V |
 | Wan 2.2 TI2V 5B | Larger | More VRAM | Better quality / i2v |
+| Wan 2.2 A14B MLX (`wan2.2-t2v-a14b-mlx`) | ~bf16 pack | Darwin, 128 GB Apple UMA | T2V only; Linux is 400 |
+| HunyuanVideo 1.5 MLX (`hunyuanvideo-1.5-t2v-mlx`) | ~32 GiB bf16 | Darwin, Apple UMA ≥48 GiB | T2V only; 832×480; Linux is 400 |
+| HunyuanVideo 1.5 CUDA (`hunyuanvideo-1.5-t2v` / `-i2v`) | 480p distilled | 16 GB NVIDIA | Darwin is 400; I2V needs gated SigLIP |
 | LTX distilled / MLX LTX | Varies | See `docs/design/media/ltx-t2v.md` | Alternate stack |
 | H3 / Wan2GP CUDA | Large | CUDA | Product CUDA lane |
 
@@ -215,8 +218,16 @@ curl -s http://127.0.0.1:11434/api/tags | grep -i z-image
 curl -s http://127.0.0.1:11434/api/tags | grep -i wan
 ```
 
-LTX / H3: `scripts/video/install_ltx_*.sh`, `install_h3_wan2gp.sh` + matching
-`register_*` — only if the user picked those options.
+Darwin MLX (ask before downloading; each pack is tens of GB):
+
+```bash
+./scripts/video/install_hunyuan_video.sh --profile 1.5-mlx
+./scripts/video/register_hunyuan_models.sh
+./scripts/video/install_wan_video.sh --profile a14b-mlx
+./scripts/video/register_wan_models.sh
+```
+
+NVIDIA Hunyuan 1.5: `./scripts/video/install_hunyuan_video.sh --profile 1.5` then the same register script. LTX / H3: `scripts/video/install_ltx_*.sh`, `install_h3_wan2gp.sh` + matching `register_*` — only if the user picked those options.
 
 **Use after install:** `generate-video` skill → async `POST /v1/videos`.
 

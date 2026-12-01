@@ -15,10 +15,10 @@ native dca hparams and helpers
  create mode 100644 src/llama-dca.h
 
 diff --git a/src/llama-arch.cpp b/src/llama-arch.cpp
-index a03004a..97fa3a1 100644
+index 2e898c341..20feb8408 100644
 --- a/src/llama-arch.cpp
 +++ b/src/llama-arch.cpp
-@@ -359,6 +359,9 @@ static const std::map<llm_kv, const char *> LLM_KV_NAMES = {
+@@ -371,6 +371,9 @@ static const std::map<llm_kv, const char *> LLM_KV_NAMES = {
      { LLM_KV_ATTENTION_RELATIVE_CLIP,                "%s.attention.relative_clip"                },
      { LLM_KV_ATTENTION_LOG_SCALE_FLOOR,              "%s.attention.log_scale_floor"              },
      { LLM_KV_ATTENTION_LOG_SCALE_ALPHA,              "%s.attention.log_scale_alpha"              },
@@ -29,10 +29,10 @@ index a03004a..97fa3a1 100644
      { LLM_KV_HYPER_CONNECTION_COUNT,                 "%s.hyper_connection.count"                 },
      { LLM_KV_HYPER_CONNECTION_SINKHORN_ITERATIONS,   "%s.hyper_connection.sinkhorn_iterations"   },
 diff --git a/src/llama-arch.h b/src/llama-arch.h
-index 89712b0..235986a 100644
+index d363e1ecb..c8c6c98a5 100644
 --- a/src/llama-arch.h
 +++ b/src/llama-arch.h
-@@ -363,6 +363,10 @@ enum llm_kv {
+@@ -375,6 +375,10 @@ enum llm_kv {
      LLM_KV_ATTENTION_RELATIVE_CLIP,
      LLM_KV_ATTENTION_LOG_SCALE_FLOOR,
      LLM_KV_ATTENTION_LOG_SCALE_ALPHA,
@@ -44,10 +44,10 @@ index 89712b0..235986a 100644
      LLM_KV_HYPER_CONNECTION_COUNT,
      LLM_KV_HYPER_CONNECTION_SINKHORN_ITERATIONS,
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index eb13f65..9a113fa 100644
+index 2c513eaaa..fc85fe2ad 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -266,6 +266,13 @@ llama_context::llama_context(
+@@ -268,6 +268,13 @@ llama_context::llama_context(
          cparams.rope_freq_scale = 1.0f; // never scale if scaling type is none
      }
  
@@ -63,7 +63,7 @@ index eb13f65..9a113fa 100644
      }
 diff --git a/src/llama-dca.h b/src/llama-dca.h
 new file mode 100644
-index 0000000..9977c96
+index 000000000..9977c962e
 --- /dev/null
 +++ b/src/llama-dca.h
 @@ -0,0 +1,84 @@
@@ -152,10 +152,10 @@ index 0000000..9977c96
 +
 +} // namespace llama_dca
 diff --git a/src/llama-hparams.h b/src/llama-hparams.h
-index 296d5e2..7fcf661 100644
+index 20a8737c8..00ef410a0 100644
 --- a/src/llama-hparams.h
 +++ b/src/llama-hparams.h
-@@ -175,6 +175,19 @@ struct llama_hparams {
+@@ -176,6 +176,19 @@ struct llama_hparams {
      uint32_t n_ctx_orig_yarn;
      float    rope_yarn_log_mul = 0.0f;
  
@@ -176,12 +176,12 @@ index 296d5e2..7fcf661 100644
      float    yarn_attn_factor =  1.0f;
      float    yarn_beta_fast   = 32.0f;
 diff --git a/src/llama-model.cpp b/src/llama-model.cpp
-index 2ced39c..208fa4d 100644
+index f85fcb3a7..71f1d9148 100644
 --- a/src/llama-model.cpp
 +++ b/src/llama-model.cpp
-@@ -1640,6 +1640,31 @@ void llama_model_base::load_hparams(llama_model_loader & ml) {
-     ml.get_key(LLM_KV_ROPE_SCALING_ATTN_FACTOR, hparams.rope_attn_factor, false);
-     ml.get_key(LLM_KV_ROPE_SCALING_ALPHA,       hparams.rope_scaling_alpha, false);
+@@ -1736,6 +1736,31 @@ void llama_model_base::load_hparams(llama_model_loader & ml) {
+     ml.get_key(LLM_KV_ROPE_SCALING_YARN_BETA_FAST,   hparams.yarn_beta_fast,     false);
+     ml.get_key(LLM_KV_ROPE_SCALING_YARN_BETA_SLOW,   hparams.yarn_beta_slow,     false);
  
 +    // Dual Chunk Attention (optional; Qwen 1M / long-ctx)
 +    ml.get_key(LLM_KV_ATTENTION_DCA_CHUNK_SIZE,   hparams.dca_chunk_size, false);

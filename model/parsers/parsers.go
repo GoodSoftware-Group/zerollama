@@ -120,6 +120,8 @@ func ParserForName(name string) Parser {
 		return &CohereParser{}
 	case "glimmer":
 		return &GlimmerParser{}
+	case "inkling":
+		return &InklingParser{}
 	default:
 		return nil
 	}

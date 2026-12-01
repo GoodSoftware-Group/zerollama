@@ -7,7 +7,7 @@
 | **In-process ggml** (`llamarunner`) | `ml/backend/ggml/ggml/` + `llama/llama.cpp/` | `llama/patches/` + **`llama/compat/` (CGO)** | elizaOS kernels (QJL, dflash) + Ollama deltas |
 | **llama-server** (Phase 17 / Python runtime) | Sibling `../llama.cpp` | same commit; `llama/compat/` at CMake fetch | Same binary as vendor sync source |
 
-Both pins align on **`LLAMA_CPP_COMMIT`** (**`b12557`** / `b94959a6` — ggml-org/llama.cpp). Vendor materialization: `vendor/llama-cpp-b12557/` + `./scripts/vendor/sync_vendor_llama.sh`. See [runtime/LLAMA_CPP_PIN.md](../runtime/LLAMA_CPP_PIN.md) and [docs/design/serving/llama-cpp-unification.md](../docs/design/serving/llama-cpp-unification.md).
+Both pins align on **`LLAMA_CPP_COMMIT`** (**`b12847`** / `e18d1b21` — ggml-org/llama.cpp). Vendor materialization: `vendor/llama-cpp-b12847/` + `./scripts/vendor/sync_vendor_llama.sh`. See [runtime/LLAMA_CPP_PIN.md](../runtime/LLAMA_CPP_PIN.md) and [docs/design/serving/llama-cpp-unification.md](../docs/design/serving/llama-cpp-unification.md).
 
 **Why pin file can lead vendor tree:** bumping `LLAMA_CPP_VERSION` documents upstream intent immediately; `./scripts/vendor/sync_vendor_llama.sh` and Metal sign-off run on a separate cadence so daily Mac dev is not blocked on every upstream tag.
 

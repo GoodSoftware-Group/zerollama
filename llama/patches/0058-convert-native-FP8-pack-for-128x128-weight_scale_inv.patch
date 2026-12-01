@@ -16,7 +16,7 @@ Subject: [PATCH] convert: native FP8 pack for 128x128 weight_scale_inv
  delete mode 100644 ggml/src/ggml-cuda/mmq.cuh.rej
 
 diff --git a/conversion/base.py b/conversion/base.py
-index d32a4e4..9493918 100644
+index f8bf80cc4..27d8de590 100644
 --- a/conversion/base.py
 +++ b/conversion/base.py
 @@ -193,6 +193,7 @@ class ModelBase:
@@ -59,7 +59,7 @@ index d32a4e4..9493918 100644
                                  )
                              self.model_tensors[weight_name] = lambda w=w, s=s, bs=block_size: dequant_simple(w(), s(), bs)
                              tensors_to_remove.append(name)
-@@ -1252,6 +1264,18 @@ class ModelBase:
+@@ -1299,6 +1311,18 @@ class ModelBase:
          scale_t = LazyTorchTensor.to_eager(self._fp8_native_scales[name]())
          scale = scale_t.detach().float().cpu().numpy()
          qs = data_torch.view(torch.uint8).cpu().numpy()
@@ -78,7 +78,7 @@ index d32a4e4..9493918 100644
          # Per-row scale: (out_features,) or (out_features, 1); else scalar / broadcast.
          if scale.ndim >= 1 and scale.size == qs.shape[0]:
              scale_arg = scale.reshape(qs.shape[0])
-@@ -1260,7 +1284,7 @@ class ModelBase:
+@@ -1307,7 +1331,7 @@ class ModelBase:
          else:
              raise ValueError(
                  f"{name}: unsupported FP8 scale shape {scale.shape} for --fp8-native "
@@ -88,7 +88,7 @@ index d32a4e4..9493918 100644
          return gguf.quants.FP8_E4M3.pack_e4m3_with_scale(qs, scale_arg)
  
 diff --git a/convert_hf_to_gguf.py b/convert_hf_to_gguf.py
-index 557cdb5..47f7139 100755
+index e82488cd5..83dbd0445 100755
 --- a/convert_hf_to_gguf.py
 +++ b/convert_hf_to_gguf.py
 @@ -168,7 +168,8 @@ def parse_args() -> argparse.Namespace:
@@ -102,7 +102,7 @@ index 557cdb5..47f7139 100755
  
      parser.add_argument(
 diff --git a/ggml/src/ggml-cuda/mmq.cu b/ggml/src/ggml-cuda/mmq.cu
-index d8df8d6..3aacd6c 100644
+index 6ae8002e2..fbce3f8ea 100644
 --- a/ggml/src/ggml-cuda/mmq.cu
 +++ b/ggml/src/ggml-cuda/mmq.cu
 @@ -28,6 +28,9 @@ static void ggml_cuda_mul_mat_q_switch_type(ggml_backend_cuda_context & ctx, con
@@ -117,7 +117,7 @@ index d8df8d6..3aacd6c 100644
              mul_mat_q_case<GGML_TYPE_Q2_K, GGML_PREC_Q8>(ctx, args, stream);
 diff --git a/ggml/src/ggml-cuda/mmq.cu.rej b/ggml/src/ggml-cuda/mmq.cu.rej
 deleted file mode 100644
-index 23bd597..0000000
+index 23bd597b7..000000000
 --- a/ggml/src/ggml-cuda/mmq.cu.rej
 +++ /dev/null
 @@ -1,12 +0,0 @@
@@ -134,7 +134,7 @@ index 23bd597..0000000
 -             mul_mat_q_case<GGML_TYPE_Q2_K>(ctx, args, stream);
 -             break;
 diff --git a/ggml/src/ggml-cuda/mmq.cuh b/ggml/src/ggml-cuda/mmq.cuh
-index 44a279e..5ed24de 100644
+index 217293f23..c41647727 100644
 --- a/ggml/src/ggml-cuda/mmq.cuh
 +++ b/ggml/src/ggml-cuda/mmq.cuh
 @@ -645,6 +645,12 @@ static constexpr __device__ ggml_cuda_mmq_util_funcs ggml_cuda_mmq_get_util_func
@@ -165,7 +165,7 @@ index 44a279e..5ed24de 100644
              return ggml_cuda_mmq_util_funcs(
 diff --git a/ggml/src/ggml-cuda/mmq.cuh.rej b/ggml/src/ggml-cuda/mmq.cuh.rej
 deleted file mode 100644
-index 86a4768..0000000
+index 86a476888..000000000
 --- a/ggml/src/ggml-cuda/mmq.cuh.rej
 +++ /dev/null
 @@ -1,27 +0,0 @@
@@ -197,7 +197,7 @@ index 86a4768..0000000
 -         case GGML_TYPE_Q2_K:
 -             return ggml_cuda_mmq_util_funcs(
 diff --git a/gguf-py/gguf/quants.py b/gguf-py/gguf/quants.py
-index 7b6527d..18fdab9 100644
+index 7b6527df3..18fdab93b 100644
 --- a/gguf-py/gguf/quants.py
 +++ b/gguf-py/gguf/quants.py
 @@ -906,12 +906,64 @@ class FP8_E4M3(__Quant, qtype=GGMLQuantizationType.FP8_E4M3):

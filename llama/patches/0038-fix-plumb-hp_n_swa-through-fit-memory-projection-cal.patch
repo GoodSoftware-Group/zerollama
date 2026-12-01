@@ -11,7 +11,7 @@ common_get_device_memory_data(_impl) signature after SWA projection work.
  2 files changed, 3 insertions(+), 2 deletions(-)
 
 diff --git a/common/fit.h b/common/fit.h
-index 431c418..3b3e400 100644
+index 431c41836..3b3e400bd 100644
 --- a/common/fit.h
 +++ b/common/fit.h
 @@ -107,4 +107,5 @@ common_device_memory_data_vec common_get_device_memory_data(
@@ -21,10 +21,10 @@ index 431c418..3b3e400 100644
 +                           uint32_t & hp_n_swa,
                       ggml_log_level   log_level);
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index 85c8411..7916cb3 100644
+index 0b1a5155c..3c5f7d546 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -3434,8 +3434,8 @@ private:
+@@ -3446,8 +3446,8 @@ private:
                      // Full-sequence copy (partial p1 triggers assert on KV backends).
                      common_context_seq_cp(ctx_tgt, id_src, id_dst, 0, -1);
                      if (ctx_dft) {

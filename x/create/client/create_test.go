@@ -710,6 +710,21 @@ func TestGetParserName(t *testing.T) {
 			want:       "",
 		},
 		{
+			name:       "ling",
+			configJSON: `{"model_type": "bailing_hybrid"}`,
+			want:       "qwen3-thinking",
+		},
+		{
+			name:       "raon",
+			configJSON: `{"model_type": "raon1_mini"}`,
+			want:       "qwen3-thinking",
+		},
+		{
+			name:       "inkling",
+			configJSON: `{"model_type": "inkling2_loop"}`,
+			want:       "inkling",
+		},
+		{
 			name:       "qwen3 via model_type",
 			configJSON: `{"model_type": "qwen3"}`,
 			want:       "qwen3",
@@ -763,6 +778,21 @@ func TestGetRendererName(t *testing.T) {
 			name:       "llama model (no renderer)",
 			configJSON: `{"architectures": ["LlamaForCausalLM"]}`,
 			want:       "",
+		},
+		{
+			name:       "ling",
+			configJSON: `{"model_type": "bailing_hybrid"}`,
+			want:       "bailing",
+		},
+		{
+			name:       "raon",
+			configJSON: `{"model_type": "raon1_mini"}`,
+			want:       "raon",
+		},
+		{
+			name:       "inkling",
+			configJSON: `{"model_type": "inkling2_loop"}`,
+			want:       "inkling",
 		},
 	}
 

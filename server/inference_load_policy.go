@@ -56,9 +56,15 @@ func (s *Server) updateSchedInferencePausesFromHealth(ctx context.Context, h run
 	if s == nil || s.sched == nil {
 		return
 	}
-	if s.inferencePausesGgml(ctx, h) {
-		s.sched.PauseNewLoads()
-		return
+	var reasons []string
+	if s.trainingPausesGgml(ctx) {
+		reasons = append(reasons, pauseReasonTrainingGPU)
 	}
-	s.sched.ResumeLoads()
+	if s.trainingDeferPausesGgml() {
+		reasons = append(reasons, pauseReasonTrainingDefer)
+	}
+	if runtimeBacklogPausesGgmlFrom(h) {
+		reasons = append(reasons, pauseReasonRuntimeBacklog)
+	}
+	s.sched.setPolicyPauseReasons(reasons)
 }

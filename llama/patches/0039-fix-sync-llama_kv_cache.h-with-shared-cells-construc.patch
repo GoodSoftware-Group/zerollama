@@ -10,7 +10,7 @@ implementation used by Phase 15 / hybrid memory.
  1 file changed, 5 insertions(+), 2 deletions(-)
 
 diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
-index c7dcc01..6faf388 100644
+index 666d4c586..e4d6ade16 100644
 --- a/src/llama-kv-cache.h
 +++ b/src/llama-kv-cache.h
 @@ -5,6 +5,7 @@
@@ -31,7 +31,7 @@ index c7dcc01..6faf388 100644
      // zerollama Phase 15 v20: external PA page bind helpers (llama-kv-ext.h)
      int32_t  cell_index_for(llama_seq_id seq_id, llama_pos pos, uint32_t * out_stream = nullptr) const;
      uint32_t n_kv_layers() const;
-@@ -333,10 +337,9 @@ private:
+@@ -342,10 +346,9 @@ private:
      std::vector<uint32_t> v_heads;
  
      // TODO: temporary until we refactor to be able to share the same cells between 2 kv caches [TAG_KV_CACHE_SHARE_CELLS]

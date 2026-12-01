@@ -1,0 +1,2 @@
+# Config-only Wan 2.2 T2V A14B MLX bf16 (128GB Apple UMA).
+# Register with: ./scripts/video/register_wan_models.sh

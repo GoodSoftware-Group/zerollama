@@ -93,7 +93,7 @@ curl -s http://127.0.0.1:11434/api/show -d '{"model": "<name>"}' | jq '{capabili
 | Text embeddings / rerank prep | `embedding` | Use with `generate-embeddings` / `rerank-candidates` skills |
 | Chain-of-thought / reasoning traces | `thinking` | Toggle via `think` request field; see minefield traps 01/03/04/20/29 in `doctor-model` if thinking behaves oddly |
 | Image generation | `image` | See `generate-image` skill |
-| Video generation | `video_gen` | See `generate-video` skill (Wan) |
+| Video generation | `video_gen` | See `generate-video` skill (Wan, HunyuanVideo 1.5, LTX) |
 | Speech synthesis / transcription | `speech` / `audio` | See `text-to-speech` / `speech-to-text` skills |
 
 If no local model has the required capability, decide between pulling one
