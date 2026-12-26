@@ -7,6 +7,11 @@ _ggml_metallib_fa_aux_start:
 .incbin "ggml-metal-embed-fa_aux.metal"
 .globl _ggml_metallib_fa_aux_end
 _ggml_metallib_fa_aux_end:
+.globl _ggml_metallib_fa_f8_e4m3_start
+_ggml_metallib_fa_f8_e4m3_start:
+.incbin "ggml-metal-embed-fa_f8_e4m3.metal"
+.globl _ggml_metallib_fa_f8_e4m3_end
+_ggml_metallib_fa_f8_e4m3_end:
 .globl _ggml_metallib_fa_f16_start
 _ggml_metallib_fa_f16_start:
 .incbin "ggml-metal-embed-fa_f16.metal"
@@ -47,6 +52,11 @@ _ggml_metallib_fa_tensor_start:
 .incbin "ggml-metal-embed-fa_tensor.metal"
 .globl _ggml_metallib_fa_tensor_end
 _ggml_metallib_fa_tensor_end:
+.globl _ggml_metallib_fa_vec_f8_e4m3_start
+_ggml_metallib_fa_vec_f8_e4m3_start:
+.incbin "ggml-metal-embed-fa_vec_f8_e4m3.metal"
+.globl _ggml_metallib_fa_vec_f8_e4m3_end
+_ggml_metallib_fa_vec_f8_e4m3_end:
 .globl _ggml_metallib_fa_vec_f16_start
 _ggml_metallib_fa_vec_f16_start:
 .incbin "ggml-metal-embed-fa_vec_f16.metal"

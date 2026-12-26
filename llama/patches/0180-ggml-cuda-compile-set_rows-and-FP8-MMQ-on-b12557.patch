@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: zerollama <zerollama@local>
+Date: Sat, 21 Nov 2026 16:19:35 -0800
+Subject: [PATCH] ggml-cuda: compile set_rows and FP8 MMQ on b12557
+
+The b12557 templates take a source type and an x_gate argument. The TBQ, QJL, and Polar set_rows calls and the FP8 tile loaders still used the old signatures. The server target also needs src/ on its include path to see llama-mark-grid.h.
+---
+ ggml/src/ggml-cuda/set-rows.cu | 8 ++++----
+ tools/server/CMakeLists.txt    | 3 ++-
+ 2 files changed, 6 insertions(+), 5 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/set-rows.cu b/ggml/src/ggml-cuda/set-rows.cu
+index 1254e51f0..f1183c4b3 100644
+--- a/ggml/src/ggml-cuda/set-rows.cu
++++ b/ggml/src/ggml-cuda/set-rows.cu
+@@ -341,7 +341,7 @@ static void set_rows_cuda(ggml_backend_cuda_context & ctx, const ggml_tensor * s
+             stream
+         );
+     } else if (dst->type == GGML_TYPE_TBQ3_0) {
+-        set_rows_cuda_quant<idx_t, block_tbq3_0, QK_TBQ, quantize_f32_tbq3_0_block>(
++        set_rows_cuda_quant<src_t, idx_t, block_tbq3_0, QK_TBQ, quantize_f32_tbq3_0_block>(
+             src0_d, src1_d, (block_tbq3_0*)dst->data,
+             ne00, ne01, ne02, ne03,
+             ne10, ne11, ne12, ne13,
+@@ -351,7 +351,7 @@ static void set_rows_cuda(ggml_backend_cuda_context & ctx, const ggml_tensor * s
+             stream
+         );
+     } else if (dst->type == GGML_TYPE_TBQ4_0) {
+-        set_rows_cuda_quant<idx_t, block_tbq4_0, QK_TBQ, quantize_f32_tbq4_0_block>(
++        set_rows_cuda_quant<src_t, idx_t, block_tbq4_0, QK_TBQ, quantize_f32_tbq4_0_block>(
+             src0_d, src1_d, (block_tbq4_0*)dst->data,
+             ne00, ne01, ne02, ne03,
+             ne10, ne11, ne12, ne13,
+@@ -372,7 +372,7 @@ static void set_rows_cuda(ggml_backend_cuda_context & ctx, const ggml_tensor * s
+         );
+ #if defined(GGML_CUDA_QJL)
+     } else if (dst->type == GGML_TYPE_QJL1_256) {
+-        set_rows_cuda_quant<idx_t, block_qjl1_256, 128, quantize_f32_qjl1_256_block>(
++        set_rows_cuda_quant<src_t, idx_t, block_qjl1_256, 128, quantize_f32_qjl1_256_block>(
+             src0_d, src1_d, (block_qjl1_256*)dst->data,
+             ne00, ne01, ne02, ne03,
+             ne10, ne11, ne12, ne13,
+@@ -384,7 +384,7 @@ static void set_rows_cuda(ggml_backend_cuda_context & ctx, const ggml_tensor * s
+ #endif
+ #if defined(GGML_CUDA_POLARQUANT)
+     } else if (dst->type == GGML_TYPE_Q4_POLAR) {
+-        set_rows_cuda_quant<idx_t, block_q4_polar, QK_POLAR, quantize_f32_q4_polar_block>(
++        set_rows_cuda_quant<src_t, idx_t, block_q4_polar, QK_POLAR, quantize_f32_q4_polar_block>(
+             src0_d, src1_d, (block_q4_polar*)dst->data,
+             ne00, ne01, ne02, ne03,
+             ne10, ne11, ne12, ne13,
+diff --git a/tools/server/CMakeLists.txt b/tools/server/CMakeLists.txt
+index 29af113d2..75a74f8fc 100644
+--- a/tools/server/CMakeLists.txt
++++ b/tools/server/CMakeLists.txt
+@@ -43,6 +43,7 @@ endif()
+ 
+ target_include_directories(${TARGET} PRIVATE ../mtmd)
+ target_include_directories(${TARGET} PRIVATE ${PROJECT_SOURCE_DIR})
++target_include_directories(${TARGET} PRIVATE ${PROJECT_SOURCE_DIR}/src)
+ target_link_libraries(${TARGET} PUBLIC llama-common mtmd ${CMAKE_THREAD_LIBS_INIT})
+ target_link_libraries(${TARGET} PRIVATE vendor::hash)
+ 
+@@ -82,7 +83,7 @@ add_library(${TARGET}
+ set_target_properties(${TARGET} PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+ 
+ target_include_directories(${TARGET} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+-target_include_directories(${TARGET} PRIVATE ../mtmd ${PROJECT_SOURCE_DIR})
++target_include_directories(${TARGET} PRIVATE ../mtmd ${PROJECT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/src)
+ target_link_libraries(${TARGET} PUBLIC server-context llama-ui cpp-httplib ${CMAKE_THREAD_LIBS_INIT})
+ 
+ add_dependencies(${TARGET} llama-ui-assets)

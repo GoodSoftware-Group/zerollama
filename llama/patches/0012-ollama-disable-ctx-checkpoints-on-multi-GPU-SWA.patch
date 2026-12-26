@@ -12,10 +12,10 @@ n_swa > 0 and more than one GPU is present.
  1 file changed, 20 insertions(+)
 
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index a9040260c..f9df6c9ca 100644
+index e5cd9f2f0..4355da1e6 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -1461,6 +1461,26 @@ private:
+@@ -1569,6 +1569,26 @@ private:
          // the min position of a hybrid memory is the position of its recurrent state, not the start of the SWA window
          n_swa_reuse = llama_model_is_recurrent(model_tgt) || llama_model_is_hybrid(model_tgt) ? 0 : n_swa;
  

@@ -10,7 +10,7 @@ Subject: [PATCH] ollama: wire ANE draft sources into llama-common CMake
  create mode 100644 common/CMakeLists.txt.rej
 
 diff --git a/common/CMakeLists.txt b/common/CMakeLists.txt
-index c454f6bb3..85add8ab9 100644
+index 592758d21..570e8b01e 100644
 --- a/common/CMakeLists.txt
 +++ b/common/CMakeLists.txt
 @@ -59,6 +59,8 @@ add_library(${TARGET}

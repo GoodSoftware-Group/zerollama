@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: zerollama <zerollama@local>
+Date: Wed, 23 Dec 2026 12:39:31 -0800
+Subject: [PATCH] fix: include llama-kv-cache.h in moshi create_memory
+
+Upstream moshi relied on an indirect include that our quilt no longer
+provides via the unity build order.
+---
+ src/models/moshi.cpp | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/models/moshi.cpp b/src/models/moshi.cpp
+index 9a729b77b..504f20caa 100644
+--- a/src/models/moshi.cpp
++++ b/src/models/moshi.cpp
+@@ -1,4 +1,5 @@
+ #include "models.h"
++#include "llama-kv-cache.h"
+ 
+ // backbone of the Moshi family (e.g. Hibiki): one position per audio frame, the input rows (text + audio codes)
+ // are built by mtmd, the head predicts the next text token. Every layer attends to the same sliding window, see create_memory().

@@ -10,10 +10,10 @@ Subject: [PATCH] ggml-metal: fix null-pipeline crash for F16 src1 mul_mat
  create mode 100644 ggml/src/ggml-metal/ggml-metal-ops.cpp.rej
 
 diff --git a/ggml/src/ggml-metal/ggml-metal-ops.cpp b/ggml/src/ggml-metal/ggml-metal-ops.cpp
-index 7e69d2b1c..b08e10061 100644
+index 452afca37..9df78ea11 100644
 --- a/ggml/src/ggml-metal/ggml-metal-ops.cpp
 +++ b/ggml/src/ggml-metal/ggml-metal-ops.cpp
-@@ -2755,6 +2755,16 @@ static int ggml_metal_op_mul_mat_mv(ggml_metal_op_t ctx, int idx) {
+@@ -2790,6 +2790,16 @@ static int ggml_metal_op_mul_mat_mv(ggml_metal_op_t ctx, int idx) {
      return 1;
  }
  
@@ -27,10 +27,10 @@ index 7e69d2b1c..b08e10061 100644
 +    }
 +}
 +
- int ggml_metal_op_mul_mat(ggml_metal_op_t ctx, int idx) {
-     ggml_tensor * op = ctx->node(idx);
- 
-@@ -2872,6 +2882,7 @@ int ggml_metal_op_mul_mat(ggml_metal_op_t ctx, int idx) {
+ // apply the weight scale of a MUL_MAT or MUL_MAT_ID built by ggml_mul_mat_ext / ggml_mul_mat_id_ext
+ // the matmul kernels write the unscaled result, so this pass runs after them with a barrier
+ static void ggml_metal_op_mul_mat_scale(ggml_metal_op_t ctx, const ggml_tensor * op) {
+@@ -2959,6 +2969,7 @@ static int ggml_metal_op_mul_mat_impl(ggml_metal_op_t ctx, int idx) {
          };
  
          auto pipeline = ggml_metal_library_get_pipeline_mul_mv_ext(lib, op, nsg, nxpsg, r1ptg);
@@ -38,15 +38,15 @@ index 7e69d2b1c..b08e10061 100644
  
          ggml_metal_kargs_mul_mv_ext args = {
              /*.ne00  =*/ ne00,
-@@ -2914,6 +2925,7 @@ int ggml_metal_op_mul_mat(ggml_metal_op_t ctx, int idx) {
-         //}
+@@ -2992,6 +3003,7 @@ static int ggml_metal_op_mul_mat_impl(ggml_metal_op_t ctx, int idx) {
+         //GGML_LOG_INFO("matrix: ne00 = %6d, ne01 = %6d, ne02 = %6d, ne11 = %6d, ne12 = %6d\n", ne00, ne01, ne02, ne11, ne12);
  
          auto pipeline = ggml_metal_library_get_pipeline_mul_mm(lib, op);
 +        ggml_metal_op_mul_mat_check_pipeline(pipeline, op);
  
          ggml_metal_kargs_mul_mm args = {
              /*.ne00 =*/ ne00,
-@@ -3094,6 +3106,7 @@ int ggml_metal_op_mul_mat_id(ggml_metal_op_t ctx, int idx) {
+@@ -3175,6 +3187,7 @@ static int ggml_metal_op_mul_mat_id_impl(ggml_metal_op_t ctx, int idx) {
  
          {
              auto pipeline = ggml_metal_library_get_pipeline_mul_mm_id(lib, op);
@@ -54,7 +54,7 @@ index 7e69d2b1c..b08e10061 100644
  
              ggml_metal_kargs_mul_mm_id args = {
                  /*.ne00  =*/ ne00,
-@@ -3133,6 +3146,7 @@ int ggml_metal_op_mul_mat_id(ggml_metal_op_t ctx, int idx) {
+@@ -3214,6 +3227,7 @@ static int ggml_metal_op_mul_mat_id_impl(ggml_metal_op_t ctx, int idx) {
          }
      } else {
          auto pipeline = ggml_metal_library_get_pipeline_mul_mv_id(lib, op);

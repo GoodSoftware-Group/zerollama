@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: zerollama <zerollama@local>
+Date: Sat, 24 Oct 2026 20:50:04 -0700
+Subject: [PATCH] fix: point vocab at src/unicode.h and graft tip NFC helpers
+
+llama-vocab was including common/unicode.h (streaming UTF-8 helpers).
+Pretok APIs live in src/unicode.*; tip NFC needs canonical_* statics
+that the b11351 pretok graft omitted.
+---
+ src/llama-vocab.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/llama-vocab.cpp b/src/llama-vocab.cpp
+index c537880c9..51f1d6880 100644
+--- a/src/llama-vocab.cpp
++++ b/src/llama-vocab.cpp
+@@ -5,7 +5,7 @@
+ #include "llama-impl.h"
+ #include "llama-model-loader.h"
+ 
+-#include "../common/unicode.h"
++#include "unicode.h"
+ 
+ #include <algorithm>
+ #include <cassert>

@@ -58,30 +58,29 @@ index 433838f0d..24df357b3 100644
  }
  #endif
 diff --git a/ggml/src/ggml-metal/CMakeLists.txt b/ggml/src/ggml-metal/CMakeLists.txt
-index ff69e1a25..37b98e57d 100644
+index 90d6ad7c4..2486ab7b2 100644
 --- a/ggml/src/ggml-metal/CMakeLists.txt
 +++ b/ggml/src/ggml-metal/CMakeLists.txt
-@@ -1,6 +1,7 @@
+@@ -1,5 +1,6 @@
  find_library(FOUNDATION_LIBRARY Foundation REQUIRED)
  find_library(METAL_FRAMEWORK    Metal      REQUIRED)
- find_library(METALKIT_FRAMEWORK MetalKit   REQUIRED)
 +find_library(IOSURFACE_FRAMEWORK IOSurface REQUIRED)
  
  message(STATUS "Metal framework found")
  
-@@ -19,6 +20,7 @@ target_link_libraries(ggml-metal PRIVATE
+@@ -17,6 +18,7 @@ ggml_add_backend_library(ggml-metal
+ target_link_libraries(ggml-metal PRIVATE
                        ${FOUNDATION_LIBRARY}
                        ${METAL_FRAMEWORK}
-                       ${METALKIT_FRAMEWORK}
 +                      ${IOSURFACE_FRAMEWORK}
                        )
  
  if (GGML_METAL_NDEBUG)
 diff --git a/ggml/src/ggml-metal/ggml-metal-device.h b/ggml/src/ggml-metal/ggml-metal-device.h
-index c370ce9a7..6a17bfb1b 100644
+index f48867d0f..0c13b140f 100644
 --- a/ggml/src/ggml-metal/ggml-metal-device.h
 +++ b/ggml/src/ggml-metal/ggml-metal-device.h
-@@ -340,6 +340,12 @@ void ggml_metal_device_rsets_rm (ggml_metal_device_t dev, ggml_metal_rset_t rset
+@@ -344,6 +344,12 @@ void ggml_metal_device_rsets_rm (ggml_metal_device_t dev, ggml_metal_rset_t rset
  
  void ggml_metal_device_rsets_keep_alive(ggml_metal_device_t dev);
  
@@ -94,7 +93,7 @@ index c370ce9a7..6a17bfb1b 100644
  ggml_metal_event_t ggml_metal_device_event_init(ggml_metal_device_t dev);
  void ggml_metal_device_event_free(ggml_metal_device_t dev, ggml_metal_event_t ev);
  void ggml_metal_device_event_synchronize(ggml_metal_device_t dev, ggml_metal_event_t ev);
-@@ -362,6 +368,7 @@ typedef struct ggml_metal_buffer * ggml_metal_buffer_t;
+@@ -366,6 +372,7 @@ typedef struct ggml_metal_buffer * ggml_metal_buffer_t;
  
  ggml_metal_buffer_t ggml_metal_buffer_init(ggml_metal_device_t dev, size_t size, bool shared);
  ggml_metal_buffer_t ggml_metal_buffer_map (ggml_metal_device_t dev, void * ptr, size_t size, size_t max_tensor_size);
@@ -103,7 +102,7 @@ index c370ce9a7..6a17bfb1b 100644
  void   ggml_metal_buffer_free     (ggml_metal_buffer_t buf);
  void * ggml_metal_buffer_get_base (ggml_metal_buffer_t buf);
 diff --git a/ggml/src/ggml-metal/ggml-metal-device.m b/ggml/src/ggml-metal/ggml-metal-device.m
-index a6dad9968..74cca32b6 100644
+index 032babb39..22dda4d55 100644
 --- a/ggml/src/ggml-metal/ggml-metal-device.m
 +++ b/ggml/src/ggml-metal/ggml-metal-device.m
 @@ -8,6 +8,8 @@
@@ -115,7 +114,7 @@ index a6dad9968..74cca32b6 100644
  #include <Metal/Metal.h>
  
  #include <stdatomic.h>
-@@ -940,6 +942,12 @@ void ggml_metal_encoder_end_encoding(ggml_metal_encoder_t encoder) {
+@@ -945,6 +947,12 @@ void ggml_metal_encoder_end_encoding(ggml_metal_encoder_t encoder) {
      atomic_bool d_stop;
      atomic_int  d_loop;
  
@@ -128,7 +127,7 @@ index a6dad9968..74cca32b6 100644
      dispatch_group_t d_group;
  };
  
-@@ -993,6 +1001,7 @@ ggml_metal_rsets_t ggml_metal_rsets_init(ggml_metal_device_t dev) {
+@@ -998,6 +1006,7 @@ ggml_metal_rsets_t ggml_metal_rsets_init(ggml_metal_device_t dev) {
  
      atomic_store_explicit(&res->d_stop, false, memory_order_relaxed);
      atomic_store_explicit(&res->d_loop, res->loops_per_s*res->keep_alive_s, memory_order_relaxed);
@@ -136,7 +135,7 @@ index a6dad9968..74cca32b6 100644
  
      res->d_group = dispatch_group_create();
  
-@@ -1003,7 +1012,8 @@ ggml_metal_rsets_t ggml_metal_rsets_init(ggml_metal_device_t dev) {
+@@ -1008,7 +1017,8 @@ ggml_metal_rsets_t ggml_metal_rsets_init(ggml_metal_device_t dev) {
  #if defined(GGML_METAL_HAS_RESIDENCY_SETS)
          if (@available(macOS 15.0, iOS 18.0, tvOS 18.0, visionOS 2.0, *)) {
                while (!atomic_load_explicit(&res->d_stop, memory_order_relaxed)) {
@@ -146,7 +145,7 @@ index a6dad9968..74cca32b6 100644
                        [res->lock lock];
  
                        for (int i = 0; i < (int) res->data.count; ++i) {
-@@ -1467,6 +1477,32 @@ void ggml_metal_device_rsets_keep_alive(ggml_metal_device_t dev) {
+@@ -1482,6 +1492,32 @@ void ggml_metal_device_rsets_keep_alive(ggml_metal_device_t dev) {
      atomic_store_explicit(&dev->rsets->d_loop, dev->rsets->loops_per_s*dev->rsets->keep_alive_s, memory_order_relaxed);
  }
  
@@ -179,7 +178,7 @@ index a6dad9968..74cca32b6 100644
  struct ggml_metal_event {
      void * obj; // id<MTLSharedEvent>
  
-@@ -2135,6 +2171,9 @@ static void ggml_metal_device_disable_tensor(ggml_metal_device_t dev) {
+@@ -2257,6 +2293,9 @@ static void ggml_metal_device_disable_tensor(ggml_metal_device_t dev) {
  
      // pointers to global device
      ggml_metal_device_t dev;
@@ -189,7 +188,7 @@ index a6dad9968..74cca32b6 100644
  };
  
  static void ggml_metal_log_allocated_size(id<MTLDevice> device, size_t size_aligned) {
-@@ -2393,6 +2432,37 @@ ggml_metal_buffer_t ggml_metal_buffer_map(ggml_metal_device_t dev, void * ptr, s
+@@ -2515,6 +2554,37 @@ ggml_metal_buffer_t ggml_metal_buffer_map(ggml_metal_device_t dev, void * ptr, s
      return res;
  }
  
@@ -227,7 +226,7 @@ index a6dad9968..74cca32b6 100644
  void ggml_metal_buffer_free(ggml_metal_buffer_t buf) {
      @autoreleasepool {
          ggml_metal_device_rsets_rm(buf->dev, buf->rset);
-@@ -2408,6 +2478,11 @@ void ggml_metal_buffer_free(ggml_metal_buffer_t buf) {
+@@ -2530,6 +2600,11 @@ void ggml_metal_buffer_free(ggml_metal_buffer_t buf) {
          vm_deallocate((vm_map_t)mach_task_self(), (vm_address_t)buf->all_data, buf->all_size);
      }
  

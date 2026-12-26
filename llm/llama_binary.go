@@ -179,7 +179,8 @@ const minSplitLlamaServerBytes = 8 << 10 // 8 KiB
 
 // isUsableLlamaServerBin reports whether path is a runnable llama-server.
 // Accepts either a monolithic binary (≥1 MiB) or a split build with
-// libllama-server-impl.so beside the thin launcher (vendor/sibling CUDA pins).
+// libllama-server-impl.so / .dylib beside the thin launcher (Linux .so;
+// Darwin cmake split builds ship .dylib).
 func isUsableLlamaServerBin(path string) bool {
 	fi, err := os.Stat(path)
 	if err != nil || !fi.Mode().IsRegular() || (fi.Mode()&0o111) == 0 {
@@ -191,9 +192,15 @@ func isUsableLlamaServerBin(path string) bool {
 	if fi.Size() < minSplitLlamaServerBytes {
 		return false
 	}
-	impl := filepath.Join(filepath.Dir(path), "libllama-server-impl.so")
-	ifi, err := os.Stat(impl)
-	return err == nil && ifi.Mode().IsRegular() && ifi.Size() > 0
+	dir := filepath.Dir(path)
+	for _, name := range []string{"libllama-server-impl.so", "libllama-server-impl.dylib"} {
+		impl := filepath.Join(dir, name)
+		ifi, err := os.Stat(impl)
+		if err == nil && ifi.Mode().IsRegular() && ifi.Size() > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func llamaCppBuildOutputRank(path string) int {

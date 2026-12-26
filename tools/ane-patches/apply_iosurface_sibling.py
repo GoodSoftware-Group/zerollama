@@ -305,18 +305,27 @@ GGML_BACKEND_DL_IMPL(ggml_backend_metal_reg)""",
         )
 
     cmake = root / "ggml/src/ggml-metal/CMakeLists.txt"
-    patch_once(
-        cmake,
-        "find_library(METALKIT_FRAMEWORK MetalKit   REQUIRED)\n",
-        "find_library(METALKIT_FRAMEWORK MetalKit   REQUIRED)\nfind_library(IOSURFACE_FRAMEWORK IOSurface REQUIRED)\n",
-        "CMake IOSurface find",
-    )
-    patch_once(
-        cmake,
-        "                      ${METALKIT_FRAMEWORK}\n                      )",
-        "                      ${METALKIT_FRAMEWORK}\n                      ${IOSURFACE_FRAMEWORK}\n                      )",
-        "CMake IOSurface link",
-    )
+    cmake_text = cmake.read_text()
+    # b13665+ already finds/links IOSurface and dropped MetalKit — skip when present.
+    if "find_library(IOSURFACE_FRAMEWORK IOSurface REQUIRED)" in cmake_text:
+        print("  skip CMake IOSurface find (upstream)")
+    else:
+        patch_once(
+            cmake,
+            "find_library(METALKIT_FRAMEWORK MetalKit   REQUIRED)\n",
+            "find_library(METALKIT_FRAMEWORK MetalKit   REQUIRED)\nfind_library(IOSURFACE_FRAMEWORK IOSurface REQUIRED)\n",
+            "CMake IOSurface find",
+        )
+    cmake_text = cmake.read_text()
+    if "${IOSURFACE_FRAMEWORK}" in cmake_text:
+        print("  skip CMake IOSurface link (upstream)")
+    else:
+        patch_once(
+            cmake,
+            "                      ${METALKIT_FRAMEWORK}\n                      )",
+            "                      ${METALKIT_FRAMEWORK}\n                      ${IOSURFACE_FRAMEWORK}\n                      )",
+            "CMake IOSurface link",
+        )
 
     fix_metal_device_name_check(root / "ggml/src/ggml-metal/ggml-metal.cpp")
     apply_rsets_pause_resume(root)

@@ -21,7 +21,8 @@ PATCH_DIR="${ROOT}/llama/patches"
 
 GIT_AM=(git -C "${VENDOR}" -c user.name=zerollama -c user.email=zerollama@local)
 
-if [[ ! -d "${VENDOR}/.git" ]]; then
+# Worktrees use a .git file, not a directory — accept either.
+if [[ ! -e "${VENDOR}/.git" ]]; then
   echo "error: vendor git tree missing at ${VENDOR}" >&2
   exit 1
 fi
@@ -127,7 +128,7 @@ if _vendor_is_patched; then
   echo ">>> vendor already patched (+${existing_count} commits); applying any missing patches only"
   # Abort any leftover am from a prior failed build before deciding.
   "${GIT_AM[@]}" am --abort 2>/dev/null || true
-  rm -rf "${VENDOR}/.git/rebase-apply"
+  rm -rf "$(git -C "${VENDOR}" rev-parse --git-dir)/rebase-apply"
   patch_n="$(_patch_file_count)"
   if _vendor_head_matches_pin_file && [[ "${existing_count}" -ge "${patch_n}" ]]; then
     _skip_am_already_complete "${existing_count}"
@@ -146,7 +147,7 @@ else
   "${GIT_AM[@]}" fetch origin "${FETCH_REF}" --depth 1 2>/dev/null || true
   "${GIT_AM[@]}" checkout --force "${FETCH_REF}"
   "${GIT_AM[@]}" am --abort 2>/dev/null || true
-  rm -rf "${VENDOR}/.git/rebase-apply"
+  rm -rf "$(git -C "${VENDOR}" rev-parse --git-dir)/rebase-apply"
   "${GIT_AM[@]}" clean -fd
   existing_count=0
   rm -f "${PATCH_DIR}"/.*.patched
@@ -154,7 +155,7 @@ fi
 
 if [[ "${existing_count}" -eq 0 ]]; then
   "${GIT_AM[@]}" am --abort 2>/dev/null || true
-  rm -rf "${VENDOR}/.git/rebase-apply"
+  rm -rf "$(git -C "${VENDOR}" rev-parse --git-dir)/rebase-apply"
   for rel in \
     common/ane_draft_hook.cpp common/ane_draft_hook.h \
     common/ane_draft_session.h common/ane_draft_session.mm \
@@ -211,7 +212,7 @@ for patch in "${PATCH_DIR}"/*.patch; do
   elif [[ "${base}" == 0019-ollama-llama-kv-ext-external-buffer-alias-v47 ]]; then
     echo ">>> warn: optional patch failed (skipping): ${base}" >&2
     "${GIT_AM[@]}" am --abort 2>/dev/null || true
-    rm -rf "${VENDOR}/.git/rebase-apply"
+    rm -rf "$(git -C "${VENDOR}" rev-parse --git-dir)/rebase-apply"
     touch "${PATCH_DIR}/.${base}.patched"
     skipped=$((skipped + 1))
   elif git -C "${VENDOR}" apply --reverse --check "${patch}" >/dev/null 2>&1; then
@@ -220,7 +221,7 @@ for patch in "${PATCH_DIR}"/*.patch; do
     # the already-present content under the patch subject and continue.
     echo ">>> commit dirty working-tree hunks as: ${base}"
     "${GIT_AM[@]}" am --abort 2>/dev/null || true
-    rm -rf "${VENDOR}/.git/rebase-apply"
+    rm -rf "$(git -C "${VENDOR}" rev-parse --git-dir)/rebase-apply"
     if [[ -n "${subj}" ]]; then
       git -C "${VENDOR}" add -u -- .
       if ! git -C "${VENDOR}" diff --cached --quiet; then

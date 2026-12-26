@@ -20,7 +20,8 @@ fi
 BUILD_NUMBER="${BUILD_NUMBER:-$(grep '^BUILD_NUMBER=' "${ROOT}/Makefile.sync" | cut -d= -f2)}"
 VENDOR="${ROOT}/vendor/llama-cpp-${FETCH_HEAD}"
 
-if [[ ! -d "${VENDOR}/.git" ]]; then
+# Worktrees use a .git file, not a directory — accept either.
+if [[ ! -e "${VENDOR}/.git" ]]; then
   echo "error: missing ${VENDOR}; clone and apply patches first:" >&2
   echo "  ./scripts/vendor/rebase_vendor_unified.sh" >&2
   echo "  or: make -f Makefile.sync clean apply-patches" >&2

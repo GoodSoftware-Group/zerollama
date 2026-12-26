@@ -17,9 +17,11 @@ struct unicode_cpt_flags {
         CONTROL         = 0x0080,  // regex: \p{C}
         MASK_CATEGORIES = 0x00FF,
         WHITESPACE      = 0x0100,
-        LOWERCASE       = 0x0200,
-        UPPERCASE       = 0x0400,
+        LOWERCASE       = 0x0200,  // regex: \p{Ll}
+        UPPERCASE       = 0x0400,  // regex: \p{Lu}
         NFD             = 0x0800,
+        TITLECASE       = 0x1000,  // regex: \p{Lt}
+        DECIMAL         = 0x2000,  // regex: \p{Nd}
     };
 
     // codepoint type
@@ -33,9 +35,11 @@ struct unicode_cpt_flags {
     uint16_t is_control     : 1;  // regex: \p{C}
     // helper flags
     uint16_t is_whitespace  : 1;  // regex: \s
-    uint16_t is_lowercase   : 1;
-    uint16_t is_uppercase   : 1;
+    uint16_t is_lowercase   : 1;  // regex: \p{Ll}
+    uint16_t is_uppercase   : 1;  // regex: \p{Lu}
     uint16_t is_nfd         : 1;
+    uint16_t is_titlecase   : 1;  // regex: \p{Lt}
+    uint16_t is_decimal     : 1;  // regex: \p{Nd}
 
     // decode from uint16
     inline unicode_cpt_flags(const uint16_t flags = 0) {
@@ -54,6 +58,8 @@ struct unicode_cpt_flags {
         is_lowercase   = (flags & LOWERCASE)   ? 1 : 0;
         is_uppercase   = (flags & UPPERCASE)   ? 1 : 0;
         is_nfd         = (flags & NFD)         ? 1 : 0;
+        is_titlecase   = (flags & TITLECASE)   ? 1 : 0;
+        is_decimal     = (flags & DECIMAL)     ? 1 : 0;
 #else
 #error Unexpected or undefined __BYTE_ORDER__
 #endif
@@ -76,6 +82,8 @@ struct unicode_cpt_flags {
             + is_lowercase   * LOWERCASE
             + is_uppercase   * UPPERCASE
             + is_nfd         * NFD
+            + is_titlecase   * TITLECASE
+            + is_decimal     * DECIMAL
             ;
 
         return result;
@@ -92,9 +100,13 @@ struct unicode_cpt_flags {
 size_t unicode_len_utf8(char src);
 
 std::string unicode_cpt_to_utf8  (uint32_t cpt);
+void        unicode_cpt_to_utf8  (uint32_t cpt, std::string & out); // append to out
 uint32_t    unicode_cpt_from_utf8(const std::string & utf8, size_t & offset);
 
 std::vector<uint32_t> unicode_cpts_from_utf8(const std::string & utf8);
+
+// GPT-2 byte-level remap of each word (printable ASCII words pass through unchanged)
+std::vector<std::string> unicode_byte_encoding_process(const std::vector<std::string> & bpe_words);
 
 std::vector<uint32_t> unicode_cpts_normalize_nfd(const std::vector<uint32_t> & cpts);
 std::vector<uint32_t> unicode_cpts_normalize_nfc(const std::vector<uint32_t> & cpts);
@@ -110,7 +122,22 @@ uint32_t unicode_tolower(uint32_t cpt);
 
 bool unicode_cpt_is_han(uint32_t cpt);
 
-std::vector<std::string> unicode_regex_split(const std::string & text, const std::vector<std::string> & regex_exprs, bool byte_encode = true);
+// hand-written splitters, used as fast paths of llama_vocab_regex
+std::vector<size_t> unicode_split_gpt2       (const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets);
+std::vector<size_t> unicode_split_llama3     (const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets);
+std::vector<size_t> unicode_split_llama3_nc  (const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets);
+std::vector<size_t> unicode_split_k2_horizon (const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets);
+std::vector<size_t> unicode_split_qwen2      (const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets);
+std::vector<size_t> unicode_split_qwen35     (const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets);
+std::vector<size_t> unicode_split_kimi_k2    (const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets);
+std::vector<size_t> unicode_split_newlines   (const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets);
+std::vector<size_t> unicode_split_raon       (const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets);
+std::vector<size_t> unicode_split_digits     (const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets);
+std::vector<size_t> unicode_split_digit      (const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets);
+std::vector<size_t> unicode_split_digit_run  (const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets);
+std::vector<size_t> unicode_split_cjk        (const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets);
+std::vector<size_t> unicode_split_youtu      (const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets);
+std::vector<size_t> unicode_split_flint_words(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets);
 
 // WHY (0119/0121): pretok as contiguous storage + lens instead of N std::string words.
 // ASCII custom scanners (0119) and general cpt path (0121). BPE walks (ptr,len);
@@ -125,8 +152,30 @@ struct unicode_pretok_blob {
     }
 };
 
-bool unicode_regex_split_try_blob(
+// splitters with byte-level ASCII / ASCII-majority fast paths
+enum class unicode_pretok_family {
+    none,
+    gpt2,
+    llama3,
+    qwen2,
+    qwen35,
+};
+
+// split text straight from its bytes (all-ASCII or ASCII-majority islands) and fill blob_out or words_out;
+// returns false when the caller must run the codepoint path (opt-out: LLAMA_BPE_NO_ASCII_PRETOK / LLAMA_BPE_NO_BYTE_MIXED)
+bool unicode_pretok_try_bytes(
         const std::string & text,
-        const std::vector<std::string> & regex_exprs,
+        unicode_pretok_family family,
+        bool byte_encode,
+        unicode_pretok_blob * blob_out,
+        std::vector<std::string> * words_out);
+
+// materialize codepoint-length pieces (cpt_byte_off[i] = byte offset of cpts[i]) into a blob
+void unicode_pretok_fill_blob_from_cpts(
+        const std::string & text,
+        const std::vector<uint32_t> & cpts,
+        const std::vector<size_t> & cpt_byte_off,
+        const std::vector<size_t> & bpe_offsets,
+        bool had_invalid_utf8,
         bool byte_encode,
         unicode_pretok_blob & out);

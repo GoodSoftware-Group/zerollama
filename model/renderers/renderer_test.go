@@ -43,6 +43,8 @@ func TestBuiltInRendererStillWorks(t *testing.T) {
 		{name: "qwen3.5"},
 		{name: "tev1"},
 		{name: "qwen3.8"},
+		{name: "qwen4"},
+		{name: "qwen4exp"},
 		{name: "nemotron-3-nano"},
 		{name: "nemotron-3.5-nano"},
 	}

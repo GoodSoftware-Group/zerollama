@@ -69,7 +69,7 @@ Other checkouts under the same parent (`ggml/`, `shard/`, rotorquant labs, …) 
 | LocalAI | v4.5.6 tree | 2026-07-03 | LA11+ candidates in [localai-borrowings.md](localai-borrowings.md) |
 | Wan2GP `main` | `7e45fe7e2110` | 2026-08-11 | **Brought:** `mmgp==3.7.12` attach for 16g TI2V — [wangp-borrowings.md](wangp-borrowings.md) |
 | mlx-serve | README / `pld_index.zig` | 2026-08-24 | **Brought:** PLD + spec gates — [mlx-serve-borrowings.md](mlx-serve-borrowings.md) |
-| Ollama `main` | `a6d33251` (latest release **v0.40.14**; tip **v0.40.15-rc1**) | 2026-11-04 | **Brought:** `OllamaCompat`→0.40.14, empty d3 state (#19173), Responses readable input (#19192), cloud web_search decode (#19476), qwen3coder literal `</function>` (#19228), Kimi empty `[]` tool turns (#19312) — [upstream-ollama-diff.md](ollama-diff.md); prior Oct tip `e3cddc3e` / v0.40.0 |
+| Ollama `main` | latest release **v0.40.25** | 2026-12-21 | **Stamp only:** `OllamaCompat`→0.40.25 for gallery pulls (muse-glimmer-1.5 / qwen4 412). Full sync of v0.40.15–0.40.25 not merged. Prior: v0.40.14 (2026-11-04). |
 | Flare `main` | README + core-design / CLI / API skim (no local tip) | 2026-10-23 | **Bring next:** FL1–FL3 (turn-boundary checkpoints, KV-limit docs, host×GPU reuse metrics) — [flare-borrowings.md](flare-borrowings.md); **do not** vendor Helios |
 | megakernel-zoo | README (19 engines / 8 models; no local clone) | 2026-11-19 | **Lab, not a port:** MK-B / MK-G on 5080 and 4090 — [megakernel-borrowings.md](megakernel-borrowings.md), [megakernel-cuda-lab.md](../research/megakernel-cuda-lab.md) |
 | h3-metal | `4ba47a3` | 2026-10-28 | **Brought:** `h3_fasth3_schedule_build` only. Metal VSA stays in the sibling. — [h3-metal-borrowings.md](h3-metal-borrowings.md) |

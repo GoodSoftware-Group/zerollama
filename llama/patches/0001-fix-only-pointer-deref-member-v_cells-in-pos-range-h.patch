@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: zerollama <zerollama@local>
+Date: Wed, 23 Dec 2026 12:41:41 -0800
+Subject: [PATCH] fix: only pointer-deref member v_cells in pos-range helpers
+
+set_input_attn_mask_impl binds a local vector ref named v_cells; keep .at there.
+---
+ src/llama-kv-cache.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
+index 71ba1ec70..3b35493aa 100644
+--- a/src/llama-kv-cache.cpp
++++ b/src/llama-kv-cache.cpp
+@@ -2749,7 +2749,7 @@ static void set_input_attn_mask_impl(const args_set_input_attn_mask & args, T *
+ 
+             const llama_seq_id seq_id = ubatch->seq_id[i][0];
+ 
+-            const auto & cells = v_cells->at(seq_to_stream[seq_id]);
++            const auto & cells = v_cells.at(seq_to_stream[seq_id]);
+ 
+             // shared mask rows: every query of the sequence uses the row of its first token
+             const uint32_t iq = args.block_uniform ? seq_first[seq_id] : i;

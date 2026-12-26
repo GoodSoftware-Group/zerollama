@@ -8,8 +8,6 @@
 #include <cstdlib>
 #include <cstdint>
 #include <cstring>
-#include <map>
-#include <regex>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -50,6 +48,9 @@ uint32_t unicode_cpt_from_utf8(const std::string & utf8, size_t & offset) {
             throw std::invalid_argument("invalid character");
         }
         auto result = ((utf8[offset + 0] & 0x1f) << 6) | (utf8[offset + 1] & 0x3f);
+        if (result < 0x80) {
+            throw std::invalid_argument("invalid character");
+        }
         offset += 2;
         return result;
     }
@@ -58,6 +59,9 @@ uint32_t unicode_cpt_from_utf8(const std::string & utf8, size_t & offset) {
             throw std::invalid_argument("invalid character");
         }
         auto result = ((utf8[offset + 0] & 0x0f) << 12) | ((utf8[offset + 1] & 0x3f) << 6) | (utf8[offset + 2] & 0x3f);
+        if (result < 0x800) {
+            throw std::invalid_argument("invalid character");
+        }
         offset += 3;
         return result;
     }
@@ -66,6 +70,9 @@ uint32_t unicode_cpt_from_utf8(const std::string & utf8, size_t & offset) {
             throw std::invalid_argument("invalid character");
         }
         auto result = ((utf8[offset + 0] & 0x07) << 18) | ((utf8[offset + 1] & 0x3f) << 12) | ((utf8[offset + 2] & 0x3f) << 6) | (utf8[offset + 3] & 0x3f);
+        if (result < 0x10000 || result > 0x10ffff) {
+            throw std::invalid_argument("invalid character");
+        }
         offset += 4;
         return result;
     }
@@ -138,14 +145,6 @@ static std::vector<unicode_cpt_flags> unicode_cpt_flags_array() {
         cpt_flags[cpt].is_whitespace = true;
     }
 
-    for (auto p : unicode_map_lowercase) {
-        cpt_flags[p.second].is_lowercase = true;
-    }
-
-    for (auto p : unicode_map_uppercase) {
-        cpt_flags[p.second].is_uppercase = true;
-    }
-
     for (auto &range : unicode_ranges_nfd) {  // start, last, nfd
         cpt_flags[range.nfd].is_nfd = true;
     }
@@ -191,6 +190,19 @@ static std::unordered_map<std::string, uint8_t> unicode_utf8_to_byte_map() {
             map[unicode_cpt_to_utf8(256 + n)] = ch;
             ++n;
         }
+    }
+    return map;
+}
+
+static std::vector<int> unicode_cpt_to_byte_map() {
+    std::vector<int> map;
+    for (int ch = 0; ch < 256; ++ch) {
+        size_t offset = 0;
+        const uint32_t cpt = unicode_cpt_from_utf8(unicode_byte_to_utf8(ch), offset);
+        if (cpt >= map.size()) {
+            map.resize(cpt + 1, -1);
+        }
+        map[cpt] = ch;
     }
     return map;
 }
@@ -259,7 +271,7 @@ static inline void unicode_byte_enc_append_word(
     }
 }
 
-static std::vector<std::string> unicode_byte_encoding_process(const std::vector<std::string> & bpe_words) {
+std::vector<std::string> unicode_byte_encoding_process(const std::vector<std::string> & bpe_words) {
     // WHY (0117): stock did unordered_map lookup + temporary std::string per byte, then
     // `+=` into the output. Printable ASCII 0x21..0x7E maps to itself (1-byte UTF-8) —
     // those words are identity. Flattened LUT + append(len) for the rest.
@@ -294,6 +306,11 @@ static std::vector<std::string> unicode_byte_encoding_process(const std::vector<
         unicode_byte_enc_append_word(encoded_token, table, p, n);
     }
     return bpe_encoded_words;
+}
+
+// case folding for the letters of (?i:'s|'t|'re|'ve|'m|'ll|'d), U+017F (long s) folds to s
+static uint32_t unicode_fold_contraction(uint32_t cpt) {
+    return cpt == 0x017F ? 's' : unicode_tolower(cpt);
 }
 
 // WHY (0109): English megaprompts are ASCII-dominant. Custom pretok called
@@ -568,30 +585,8 @@ static inline bool unicode_bytes_are_ascii(const std::string & text) {
     return true;
 }
 
-static inline bool unicode_is_qwen2_regex_expr(const std::string & regex_expr) {
-    return regex_expr ==
-           "(?:'[sS]|'[tT]|'[rR][eE]|'[vV][eE]|'[mM]|'[lL][lL]|'[dD])|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+";
-}
-
 // WHY (0116): Qwen3.5 adds [\p{L}\p{M}]+ / exclude \p{M} from punct. No ASCII codepoint is
 // \p{M}, so all-ASCII pretok matches the Qwen2 scanner bit-for-bit.
-static inline bool unicode_is_qwen35_regex_expr(const std::string & regex_expr) {
-    return regex_expr ==
-           "(?:'[sS]|'[tT]|'[rR][eE]|'[vV][eE]|'[mM]|'[lL][lL]|'[dD])|[^\\r\\n\\p{L}\\p{N}]?[\\p{L}\\p{M}]+|\\p{N}| ?[^\\s\\p{L}\\p{M}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+";
-}
-
-static inline bool unicode_is_gpt2_regex_expr(const std::string & regex_expr) {
-    return regex_expr ==
-           "'s|'t|'re|'ve|'m|'ll|'d| ?\\p{L}+| ?\\p{N}+| ?[^\\s\\p{L}\\p{N}]+|\\s+(?!\\S)";
-}
-
-static inline bool unicode_is_llama3_regex_expr(const std::string & regex_expr) {
-    return regex_expr ==
-               "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+" ||
-           regex_expr ==
-               "(?:'[sS]|'[tT]|'[rR][eE]|'[vV][eE]|'[mM]|'[lL][lL]|'[dD])|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+";
-}
-
 static inline bool unicode_want_simd_pretok() {
     // WHY (0126): SWAR/NEON ASCII letter+digit consume. Opt-out keeps the 0114 8-wide LUT loop.
     return getenv("LLAMA_BPE_NO_SIMD_PRETOK") == nullptr;
@@ -980,14 +975,6 @@ static void unicode_regex_split_qwen2_ascii_bytes_seg(
     }
 }
 
-static std::vector<std::string> unicode_regex_split_qwen2_ascii_bytes(const std::string & text, bool byte_encode) {
-    std::vector<size_t> bpe_offsets;
-    bpe_offsets.reserve(std::max<size_t>(1, text.size() / 3));
-    unicode_regex_split_qwen2_ascii_bytes_seg(
-            (const unsigned char *) text.data(), 0, text.size(), bpe_offsets);
-    return unicode_words_from_byte_offsets(text, bpe_offsets, byte_encode);
-}
-
 // WHY (0115): GPT-2 / Llama3 get the same all-ASCII skip-decode path as Qwen2 (0114).
 static void unicode_regex_split_gpt2_ascii_bytes_seg(
         const unsigned char * text, size_t ini, size_t end, std::vector<size_t> & bpe_offsets) {
@@ -1064,14 +1051,6 @@ static void unicode_regex_split_gpt2_ascii_bytes_seg(
         }
         add_token(++pos);
     }
-}
-
-static std::vector<std::string> unicode_regex_split_gpt2_ascii_bytes(const std::string & text, bool byte_encode) {
-    std::vector<size_t> bpe_offsets;
-    bpe_offsets.reserve(std::max<size_t>(1, text.size() / 3));
-    unicode_regex_split_gpt2_ascii_bytes_seg(
-            (const unsigned char *) text.data(), 0, text.size(), bpe_offsets);
-    return unicode_words_from_byte_offsets(text, bpe_offsets, byte_encode);
 }
 
 static void unicode_regex_split_llama3_ascii_bytes_seg(
@@ -1175,14 +1154,6 @@ static void unicode_regex_split_llama3_ascii_bytes_seg(
         }
         add_token(++pos);
     }
-}
-
-static std::vector<std::string> unicode_regex_split_llama3_ascii_bytes(const std::string & text, bool byte_encode) {
-    std::vector<size_t> bpe_offsets;
-    bpe_offsets.reserve(std::max<size_t>(1, text.size() / 3));
-    unicode_regex_split_llama3_ascii_bytes_seg(
-            (const unsigned char *) text.data(), 0, text.size(), bpe_offsets);
-    return unicode_words_from_byte_offsets(text, bpe_offsets, byte_encode);
 }
 
 // GPT2 system regex:  's|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+
@@ -1433,7 +1404,7 @@ static void unicode_regex_split_gpt2_mixed_seg(
     }
 }
 
-static std::vector<size_t> unicode_regex_split_custom_gpt2(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
+std::vector<size_t> unicode_split_gpt2(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
     std::vector<size_t> bpe_offsets;
     bpe_offsets.reserve(std::max(offsets.size(), cpts.size() / 3));
     const bool use_ascii = unicode_want_ascii_pretok();
@@ -1568,7 +1539,7 @@ static void unicode_regex_split_llama3_ascii_seg(
 
 static void unicode_regex_split_llama3_unicode_seg(
         const std::vector<uint32_t> & cpts, size_t offset_ini, size_t offset_end,
-        std::vector<size_t> & bpe_offsets) {
+        std::vector<size_t> & bpe_offsets, bool contractions) {
     static const uint32_t OUT_OF_RANGE = 0xFFFFFFFF;
     auto _get_cpt = [&] (const size_t pos) -> uint32_t {
         return (offset_ini <= pos && pos < offset_end) ? cpts[pos] : OUT_OF_RANGE;
@@ -1591,14 +1562,14 @@ static void unicode_regex_split_llama3_unicode_seg(
         const uint32_t cpt = _get_cpt(pos);
         const auto flags = _get_flags(pos);
 
-        if (cpt == '\'' && pos+1 < offset_end) {
-            uint32_t cpt_next = unicode_tolower(_get_cpt(pos+1));
+        if (contractions && cpt == '\'' && pos+1 < offset_end) {
+            uint32_t cpt_next = unicode_fold_contraction(_get_cpt(pos+1));
             if (cpt_next == 's' || cpt_next == 't' || cpt_next == 'm' || cpt_next == 'd') {
                 pos += _add_token(pos+2);
                 continue;
             }
             if (pos+2 < offset_end) {
-                uint32_t cpt_next_next = unicode_tolower(_get_cpt(pos+2));
+                uint32_t cpt_next_next = unicode_fold_contraction(_get_cpt(pos+2));
                 if ((cpt_next == 'r' && cpt_next_next == 'e') ||
                     (cpt_next == 'v' && cpt_next_next == 'e') ||
                     (cpt_next == 'l' && cpt_next_next == 'l')) {
@@ -1742,15 +1713,15 @@ static void unicode_regex_split_llama3_mixed_seg(
         if (L > i) {
             unicode_regex_split_llama3_ascii_seg(cpts.data(), i, L, bpe_offsets);
         }
-        unicode_regex_split_llama3_unicode_seg(cpts, L, R, bpe_offsets);
+        unicode_regex_split_llama3_unicode_seg(cpts, L, R, bpe_offsets, true);
         i = R;
     }
 }
 
-static std::vector<size_t> unicode_regex_split_custom_llama3(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
+static std::vector<size_t> unicode_split_llama3_impl(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets, bool contractions) {
     std::vector<size_t> bpe_offsets;
     bpe_offsets.reserve(std::max(offsets.size(), cpts.size() / 3));
-    const bool use_ascii = unicode_want_ascii_pretok();
+    const bool use_ascii = contractions && unicode_want_ascii_pretok();
 
     size_t start = 0;
     for (auto offset : offsets) {
@@ -1767,11 +1738,167 @@ static std::vector<size_t> unicode_regex_split_custom_llama3(const std::vector<u
             }
             continue;
         }
-        unicode_regex_split_llama3_unicode_seg(cpts, offset_ini, offset_end, bpe_offsets);
+        unicode_regex_split_llama3_unicode_seg(cpts, offset_ini, offset_end, bpe_offsets, contractions);
     }
 
     return bpe_offsets;
 }
+
+std::vector<size_t> unicode_split_llama3(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
+    return unicode_split_llama3_impl(cpts, offsets, true);
+}
+
+// llama3 without the English contractions
+std::vector<size_t> unicode_split_llama3_nc(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
+    return unicode_split_llama3_impl(cpts, offsets, false);
+}
+
+std::vector<size_t> unicode_split_k2_horizon(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
+    std::vector<size_t> bpe_offsets; // store the offset of each word
+    bpe_offsets.reserve(offsets.size()); // Reserve memory for the approximate size
+
+
+    size_t start = 0;
+    for (auto offset : offsets) {
+        const size_t offset_ini = start;
+        const size_t offset_end = start + offset;
+        assert(offset_end <= cpts.size());
+        start = offset_end;
+
+        static const uint32_t OUT_OF_RANGE = 0xFFFFFFFF;
+        auto _get_cpt = [&] (const size_t pos) -> uint32_t {
+            return (offset_ini <= pos && pos < offset_end) ? cpts[pos] : OUT_OF_RANGE;
+        };
+
+        auto _get_flags = [&] (const size_t pos) -> unicode_cpt_flags {
+            return (offset_ini <= pos && pos < offset_end) ? unicode_cpt_flags_from_cpt(cpts[pos]) : unicode_cpt_flags{};
+        };
+
+        // K2-Horizon: letter runs are (?:\p{L}|\p{M}|\u200C|\u200D)+
+        auto _is_k2_letter = [&] (const size_t pos) -> bool {
+            const uint32_t c = _get_cpt(pos);
+            if (c == 0x200C || c == 0x200D) {
+                return true;
+            }
+            const auto f = _get_flags(pos);
+            return f.is_letter || f.is_accent_mark;
+        };
+
+        size_t _prev_end = offset_ini;
+        auto _add_token = [&] (const size_t end) -> size_t {
+            assert(_prev_end <= end && end <= offset_end);
+            size_t len = end - _prev_end;
+            if (len > 0) {
+                bpe_offsets.push_back(len);
+            }
+            _prev_end = end;
+            return len;
+        };
+
+        for (size_t pos = offset_ini; pos < offset_end; /*pos++*/ ) {
+            const uint32_t cpt = _get_cpt(pos);
+            const auto flags = _get_flags(pos);
+
+            // regex: (?i:'s|'t|'re|'ve|'m|'ll|'d) // case insensitive
+            if (cpt == '\'' && pos+1 < offset_end) {
+                uint32_t cpt_next = unicode_fold_contraction(_get_cpt(pos+1));
+                if (cpt_next == 0x017F) {
+                    cpt_next = 's'; // Unicode case-folding of long s
+                }
+                if (cpt_next == 's' || cpt_next == 't' || cpt_next == 'm' || cpt_next == 'd') {
+                    pos += _add_token(pos+2);
+                    continue;
+                }
+                if (pos+2 < offset_end) {
+                    uint32_t cpt_next_next = unicode_fold_contraction(_get_cpt(pos+2));
+                    if ((cpt_next == 'r' && cpt_next_next == 'e') ||
+                        (cpt_next == 'v' && cpt_next_next == 'e') ||
+                        (cpt_next == 'l' && cpt_next_next == 'l')) {
+                        pos += _add_token(pos+3);
+                        continue;
+                    }
+                }
+            }
+
+            // regex: [^\r\n\p{L}\p{N}]?(?:\p{L}|\p{M}|\u200C|\u200D)+
+            if (!(cpt == '\r' || cpt == '\n' || flags.is_number)) {
+                if (_is_k2_letter(pos) || _is_k2_letter(pos+1)) {  // one or more letters/marks/ZWNJ/ZWJ
+                    pos++;
+                    while (_is_k2_letter(pos)) {
+                        pos++;
+                    }
+                    _add_token(pos);
+                    continue;
+                }
+            }
+
+            // regex: \p{N}{1,3}
+            if (flags.is_number) {
+                size_t ini = pos;
+                while (_get_flags(pos).is_number) {
+                    if (++pos - ini >= 3 ) {
+                        _add_token(pos);
+                        ini = pos;
+                    }
+                }
+                _add_token(pos);
+                continue;
+            }
+
+            // regex: <space>?[^\s\p{L}\p{N}]+[\r\n]*
+            auto flags2 = (cpt == ' ' ? _get_flags(pos+1) : flags);
+            if (!(flags2.is_whitespace | flags2.is_letter | flags2.is_number) && flags.as_uint()) {
+                pos += (cpt == ' ');
+                while (!(flags2.is_whitespace | flags2.is_letter | flags2.is_number) && flags2.as_uint()) {
+                    flags2 = _get_flags(++pos);
+                }
+                uint32_t cpt2 = _get_cpt(pos);
+                while (cpt2 == '\r' || cpt2 == '\n') {
+                    cpt2 = _get_cpt(++pos);
+                }
+                _add_token(pos);
+                continue;
+            }
+
+            size_t num_whitespaces = 0;
+            size_t last_end_r_or_n = 0;
+            while (_get_flags(pos+num_whitespaces).is_whitespace) {
+                uint32_t cpt2 = _get_cpt(pos+num_whitespaces);
+                if (cpt2 == '\r' || cpt2 == '\n') {
+                    last_end_r_or_n = pos + num_whitespaces + 1;
+                }
+                num_whitespaces++;
+            }
+
+            // regex: \s*[\r\n]+
+            if (last_end_r_or_n > 0) {
+                pos = last_end_r_or_n;
+                _add_token(pos);
+                continue;
+            }
+
+            // regex: \s+(?!\S)
+            if (num_whitespaces > 1 && _get_cpt(pos+num_whitespaces) != OUT_OF_RANGE) {
+                pos += num_whitespaces - 1;
+                _add_token(pos);
+                continue;
+            }
+
+            // regex: \s+
+            if (num_whitespaces > 0) {
+                pos += num_whitespaces;
+                _add_token(pos);
+                continue;
+            }
+
+            // no matches
+            _add_token(++pos);
+        }
+    }
+
+    return bpe_offsets;
+}
+
 
 // Qwen2 system regex: "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"
 // Match unicode_consume_letters letter predicate (ASCII + \p{L}).
@@ -1812,13 +1939,13 @@ static void unicode_regex_split_qwen2_unicode_seg(
 
         // regex: (?i:'s|'t|'re|'ve|'m|'ll|'d) // case insensitive
         if (cpt == '\'' && pos+1 < offset_end) {
-            uint32_t cpt_next = unicode_tolower(_get_cpt(pos+1));
+            uint32_t cpt_next = unicode_fold_contraction(_get_cpt(pos+1));
             if (cpt_next == 's' || cpt_next == 't' || cpt_next == 'm' || cpt_next == 'd') {
                 pos += _add_token(pos+2);
                 continue;
             }
             if (pos+2 < offset_end) {
-                uint32_t cpt_next_next = unicode_tolower(_get_cpt(pos+2));
+                uint32_t cpt_next_next = unicode_fold_contraction(_get_cpt(pos+2));
                 if ((cpt_next == 'r' && cpt_next_next == 'e') ||
                     (cpt_next == 'v' && cpt_next_next == 'e') ||
                     (cpt_next == 'l' && cpt_next_next == 'l')) {
@@ -1970,7 +2097,7 @@ static void unicode_regex_split_qwen2_mixed_seg(
     }
 }
 
-static std::vector<size_t> unicode_regex_split_custom_qwen2(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
+std::vector<size_t> unicode_split_qwen2(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
     std::vector<size_t> bpe_offsets; // store the offset of each word
     // WHY (0110): offsets.size() is usually 1 (whole prompt); word count is ~nbytes/3–6.
     bpe_offsets.reserve(std::max(offsets.size(), cpts.size() / 3));
@@ -2028,13 +2155,13 @@ static void unicode_regex_split_qwen35_unicode_seg(
         const auto flags = _get_flags(pos);
 
         if (cpt == '\'' && pos+1 < offset_end) {
-            uint32_t cpt_next = unicode_tolower(_get_cpt(pos+1));
+            uint32_t cpt_next = unicode_fold_contraction(_get_cpt(pos+1));
             if (cpt_next == 's' || cpt_next == 't' || cpt_next == 'm' || cpt_next == 'd') {
                 pos += _add_token(pos+2);
                 continue;
             }
             if (pos+2 < offset_end) {
-                uint32_t cpt_next_next = unicode_tolower(_get_cpt(pos+2));
+                uint32_t cpt_next_next = unicode_fold_contraction(_get_cpt(pos+2));
                 if ((cpt_next == 'r' && cpt_next_next == 'e') ||
                     (cpt_next == 'v' && cpt_next_next == 'e') ||
                     (cpt_next == 'l' && cpt_next_next == 'l')) {
@@ -2173,7 +2300,7 @@ static void unicode_regex_split_qwen35_mixed_seg(
     }
 }
 
-static std::vector<size_t> unicode_regex_split_custom_qwen35(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
+std::vector<size_t> unicode_split_qwen35(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
     std::vector<size_t> bpe_offsets;
     // WHY (0116): same reserve heuristic as Qwen2; ASCII segments reuse Qwen2 ascii_seg
     // because no U+0000..007F codepoint is \p{M}.
@@ -2203,48 +2330,13 @@ static std::vector<size_t> unicode_regex_split_custom_qwen35(const std::vector<u
 }
 
 
-template <typename CharT>
-static std::vector<size_t> unicode_regex_split_stl(const std::basic_string<CharT> & text, const std::basic_string<CharT> & regex, const std::vector<size_t> & offsets) {
-    using BidirIt = typename std::basic_string<CharT>::const_iterator;
-#ifdef _MSC_VER
-    // Bypass bug in MSVC: https://github.com/ggml-org/llama.cpp/issues/17830
-    constexpr auto regex_flags = std::regex_constants::ECMAScript;
-#else
-    constexpr auto regex_flags = std::regex_constants::optimize | std::regex_constants::nosubs;
-#endif
-    std::basic_regex<CharT> expr(regex, regex_flags);
-    std::vector<size_t> bpe_offsets; // store the offset of each word
-    bpe_offsets.reserve(offsets.size()); // Reserve memory for the approximate size
-    size_t start = 0;
-    for (auto offset : offsets) {
-        std::regex_iterator<BidirIt> it(text.begin() + start, text.begin() + start + offset, expr);
-        std::regex_iterator<BidirIt> end;
-
-        int64_t start_idx = 0;
-        while (it != end) {
-            std::match_results<BidirIt> match = *it;
-            if (match.position() > start_idx) {
-                bpe_offsets.emplace_back(match.position() - start_idx);
-            }
-            bpe_offsets.emplace_back(match.length());
-            start_idx = match.position() + match.length();
-            ++it;
-        }
-
-        if (start_idx < (int64_t) offset) {
-            bpe_offsets.emplace_back(offset - start_idx);
-        }
-        start += offset;
-    }
-
-    return bpe_offsets;
-}
-
-// K2 system regex patterns (from tokenization_kimi.py):
+// K2 regex (from tokenization_kimi.py):
 // [\p{Han}]+|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]*[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]+[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+
-static std::vector<size_t> unicode_regex_split_custom_kimi_k2(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
+std::vector<size_t> unicode_split_kimi_k2(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
     std::vector<size_t> bpe_offsets;
     bpe_offsets.reserve(offsets.size());
+
+    static const size_t NO_MATCH = SIZE_MAX;
 
     size_t start = 0;
     for (auto offset : offsets) {
@@ -2262,6 +2354,62 @@ static std::vector<size_t> unicode_regex_split_custom_kimi_k2(const std::vector<
             return (offset_ini <= pos && pos < offset_end) ? unicode_cpt_flags_from_cpt(cpts[pos]) : unicode_cpt_flags{};
         };
 
+        auto _is_han = [&] (const size_t pos) -> bool {
+            return (offset_ini <= pos && pos < offset_end) && unicode_cpt_is_han(cpts[pos]);
+        };
+
+        // [\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]], Lt is not told apart from Lm and Lo
+        auto _is_upper = [&] (const size_t pos) -> bool {
+            const auto flags = _get_flags(pos);
+            return ((flags.is_letter && !flags.is_lowercase) || flags.is_accent_mark) && !_is_han(pos);
+        };
+
+        // [\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]
+        auto _is_lower = [&] (const size_t pos) -> bool {
+            const auto flags = _get_flags(pos);
+            return ((flags.is_letter && !flags.is_uppercase && !flags.is_titlecase) || flags.is_accent_mark) && !_is_han(pos);
+        };
+
+        // [^\r\n\p{L}\p{N}]
+        auto _is_prefix = [&] (const size_t pos) -> bool {
+            const uint32_t cpt = _get_cpt(pos);
+            const auto flags = _get_flags(pos);
+            return cpt != OUT_OF_RANGE && cpt != '\r' && cpt != '\n' && !flags.is_letter && !flags.is_number;
+        };
+
+        // upper*lower+ from ini; the upper run gives back chars until a lower char can follow
+        auto _match_upper_lower = [&] (const size_t ini) -> size_t {
+            size_t end = ini;
+            while (_is_upper(end)) {
+                end++;
+            }
+            for (size_t k = end + 1; k-- > ini; ) {
+                if (_is_lower(k)) {
+                    end = k;
+                    while (_is_lower(end)) {
+                        end++;
+                    }
+                    return end;
+                }
+            }
+            return NO_MATCH;
+        };
+
+        // upper+lower* from ini
+        auto _match_upper_plus = [&] (const size_t ini) -> size_t {
+            size_t end = ini;
+            while (_is_upper(end)) {
+                end++;
+            }
+            if (end == ini) {
+                return NO_MATCH;
+            }
+            while (_is_lower(end)) {
+                end++;
+            }
+            return end;
+        };
+
         size_t _prev_end = offset_ini;
         auto _add_token = [&] (const size_t end) -> size_t {
             assert(_prev_end <= end && end <= offset_end);
@@ -2277,54 +2425,41 @@ static std::vector<size_t> unicode_regex_split_custom_kimi_k2(const std::vector<
             const uint32_t cpt = _get_cpt(pos);
             const auto flags = _get_flags(pos);
 
-            // Pattern 1: [\p{Han}]+ (Chinese characters)
-            if (unicode_cpt_is_han(cpt)) {
-                while (unicode_cpt_is_han(_get_cpt(pos))) {
+            // regex: [\p{Han}]+
+            if (_is_han(pos)) {
+                while (_is_han(pos)) {
                     pos++;
                 }
                 _add_token(pos);
                 continue;
             }
 
-            // Pattern 2 & 3: Letter words excluding Han characters with optional contractions
-            // [^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]*[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]+(?:'s|'t|'re|'ve|'m|'ll|'d)?
-            // [^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]+[\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]]*(?:'s|'t|'re|'ve|'m|'ll|'d)?
-            // Check if current char is a letter OR if current char could be a leading char and next char is a letter
-            bool is_letter_pattern = (flags.is_letter && !unicode_cpt_is_han(cpt)) ||
-                                     (!(cpt == '\r' || cpt == '\n' || flags.is_letter || flags.is_number) &&
-                                      _get_flags(pos + 1).is_letter && !unicode_cpt_is_han(_get_cpt(pos + 1)));
-
-            if (is_letter_pattern) {
-                // Handle optional leading non-letter/non-number character
-                bool has_leading_char = false;
-                if (!(cpt == '\r' || cpt == '\n' || flags.is_letter || flags.is_number)) {
-                    has_leading_char = true;
-                    pos++;
+            // regex: [^\r\n\p{L}\p{N}]?<upper>*<lower>+(?i:'s|...)?|[^\r\n\p{L}\p{N}]?<upper>+<lower>*(?i:'s|...)?
+            // same order of tries as the regex: the optional prefix is tried with and without inside each alternative
+            {
+                const bool prefix = _is_prefix(pos);
+                size_t end = NO_MATCH;
+                if (prefix) {
+                    end = _match_upper_lower(pos + 1);
                 }
-
-                // Match letter sequence (excluding Han characters)
-                bool has_letters = false;
-                while (_get_flags(pos).is_letter && !unicode_cpt_is_han(_get_cpt(pos))) {
-                    has_letters = true;
-                    pos++;
+                if (end == NO_MATCH) {
+                    end = _match_upper_lower(pos);
                 }
-
-                // Only proceed if we found letters (after potentially skipping leading char)
-                if (has_letters || (!has_leading_char && _get_flags(pos).is_letter && !unicode_cpt_is_han(_get_cpt(pos)))) {
-                    if (!has_letters) pos++; // consume the first letter if we didn't already
-
-                    // Continue consuming letters
-                    while (_get_flags(pos).is_letter && !unicode_cpt_is_han(_get_cpt(pos))) {
-                        pos++;
-                    }
-
-                    // Check for optional contractions (?:'s|'t|'re|'ve|'m|'ll|'d)
+                if (end == NO_MATCH && prefix) {
+                    end = _match_upper_plus(pos + 1);
+                }
+                if (end == NO_MATCH) {
+                    end = _match_upper_plus(pos);
+                }
+                if (end != NO_MATCH) {
+                    pos = end;
+                    // regex: (?i:'s|'t|'re|'ve|'m|'ll|'d)?
                     if (_get_cpt(pos) == '\'' && pos + 1 < offset_end) {
-                        uint32_t cpt_next = unicode_tolower(_get_cpt(pos + 1));
+                        uint32_t cpt_next = unicode_fold_contraction(_get_cpt(pos + 1));
                         if (cpt_next == 's' || cpt_next == 't' || cpt_next == 'm' || cpt_next == 'd') {
                             pos += 2;
                         } else if (pos + 2 < offset_end) {
-                            uint32_t cpt_next_next = unicode_tolower(_get_cpt(pos + 2));
+                            uint32_t cpt_next_next = unicode_fold_contraction(_get_cpt(pos + 2));
                             if ((cpt_next == 'r' && cpt_next_next == 'e') ||
                                 (cpt_next == 'v' && cpt_next_next == 'e') ||
                                 (cpt_next == 'l' && cpt_next_next == 'l')) {
@@ -2332,16 +2467,12 @@ static std::vector<size_t> unicode_regex_split_custom_kimi_k2(const std::vector<
                             }
                         }
                     }
-
                     _add_token(pos);
                     continue;
-                } else if (has_leading_char) {
-                    // We consumed a leading char but found no letters, backtrack
-                    pos--;
                 }
             }
 
-            // Pattern 4: \p{N}{1,3} (numbers 1-3 digits)
+            // regex: \p{N}{1,3}
             if (flags.is_number) {
                 size_t ini = pos;
                 while (_get_flags(pos).is_number) {
@@ -2354,14 +2485,13 @@ static std::vector<size_t> unicode_regex_split_custom_kimi_k2(const std::vector<
                 continue;
             }
 
-            // Pattern 5:  ?[^\s\p{L}\p{N}]+[\r\n]* (optional space + non-word chars + optional newlines)
+            // regex: <space>?[^\s\p{L}\p{N}]+[\r\n]*
             auto flags2 = (cpt == ' ' ? _get_flags(pos + 1) : flags);
             if (!(flags2.is_whitespace || flags2.is_letter || flags2.is_number) && flags2.as_uint()) {
                 pos += (cpt == ' ');
                 while (!(flags2.is_whitespace || flags2.is_letter || flags2.is_number) && flags2.as_uint()) {
                     flags2 = _get_flags(++pos);
                 }
-                // Match optional [\r\n]*
                 uint32_t cpt2 = _get_cpt(pos);
                 while (cpt2 == '\r' || cpt2 == '\n') {
                     cpt2 = _get_cpt(++pos);
@@ -2370,7 +2500,6 @@ static std::vector<size_t> unicode_regex_split_custom_kimi_k2(const std::vector<
                 continue;
             }
 
-            // Count whitespace characters
             size_t num_whitespaces = 0;
             size_t last_end_r_or_n = 0;
             while (_get_flags(pos + num_whitespaces).is_whitespace) {
@@ -2381,28 +2510,28 @@ static std::vector<size_t> unicode_regex_split_custom_kimi_k2(const std::vector<
                 num_whitespaces++;
             }
 
-            // Pattern 6: \s*[\r\n]+ (whitespace with newlines)
+            // regex: \s*[\r\n]+
             if (last_end_r_or_n > 0) {
                 pos = last_end_r_or_n;
                 _add_token(pos);
                 continue;
             }
 
-            // Pattern 7: \s+(?!\S) (trailing whitespace)
+            // regex: \s+(?!\S)
             if (num_whitespaces > 1 && _get_cpt(pos + num_whitespaces) != OUT_OF_RANGE) {
                 pos += num_whitespaces - 1;
                 _add_token(pos);
                 continue;
             }
 
-            // Pattern 8: \s+ (general whitespace)
+            // regex: \s+
             if (num_whitespaces > 0) {
                 pos += num_whitespaces;
                 _add_token(pos);
                 continue;
             }
 
-            // No matches - consume single character
+            // no matches
             _add_token(++pos);
         }
     }
@@ -2410,8 +2539,9 @@ static std::vector<size_t> unicode_regex_split_custom_kimi_k2(const std::vector<
     return bpe_offsets;
 }
 
-// AFMOE digit handling: splits digits with leading 1-2 based on total length modulo 3
-static std::vector<size_t> unicode_regex_split_custom_afmoe(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
+// \p{N}{1,3}: digit runs in groups of 3 from the left, other text stays one chunk
+// shared by the flint, jais2, deepseek3, hunyuan-dense, joyai, hy-v4, spark2_5, gpt4o, minimax_m2, granite_emb_multi, tiny_aya, minicpm5 and zonos3 pre-tokenizers
+std::vector<size_t> unicode_split_digits(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
     std::vector<size_t> bpe_offsets;
     bpe_offsets.reserve(offsets.size());
 
@@ -2422,61 +2552,414 @@ static std::vector<size_t> unicode_regex_split_custom_afmoe(const std::vector<ui
         assert(offset_end <= cpts.size());
         start = offset_end;
 
+        size_t prev_end = offset_ini;
+        auto _add_token = [&] (const size_t end) {
+            assert(prev_end <= end && end <= offset_end);
+            if (end > prev_end) {
+                bpe_offsets.push_back(end - prev_end);
+            }
+            prev_end = end;
+        };
+
+        size_t pos = offset_ini;
+        while (pos < offset_end) {
+            if (!unicode_cpt_flags_from_cpt(cpts[pos]).is_number) {
+                pos++;
+                continue;
+            }
+            _add_token(pos);
+            size_t end = pos;
+            while (end < offset_end && unicode_cpt_flags_from_cpt(cpts[end]).is_number) {
+                end++;
+            }
+            while (pos < end) {
+                pos = std::min(pos + 3, end);
+                _add_token(pos);
+            }
+        }
+        _add_token(offset_end);
+    }
+
+    return bpe_offsets;
+}
+
+// \p{N}: each digit is its own chunk
+std::vector<size_t> unicode_split_digit(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
+    std::vector<size_t> bpe_offsets;
+    bpe_offsets.reserve(offsets.size());
+
+    size_t start = 0;
+    for (auto offset : offsets) {
+        const size_t offset_ini = start;
+        const size_t offset_end = start + offset;
+        assert(offset_end <= cpts.size());
+        start = offset_end;
+
+        size_t prev_end = offset_ini;
+        auto _add_token = [&] (const size_t end) {
+            assert(prev_end <= end && end <= offset_end);
+            if (end > prev_end) {
+                bpe_offsets.push_back(end - prev_end);
+            }
+            prev_end = end;
+        };
+
+        size_t pos = offset_ini;
+        while (pos < offset_end) {
+            if (unicode_cpt_flags_from_cpt(cpts[pos]).is_number) {
+                _add_token(pos);
+                _add_token(pos + 1);
+            }
+            pos++;
+        }
+        _add_token(offset_end);
+    }
+
+    return bpe_offsets;
+}
+
+// \p{N}+: whole digit runs
+std::vector<size_t> unicode_split_digit_run(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
+    std::vector<size_t> bpe_offsets;
+    bpe_offsets.reserve(offsets.size());
+
+    size_t start = 0;
+    for (auto offset : offsets) {
+        const size_t offset_ini = start;
+        const size_t offset_end = start + offset;
+        assert(offset_end <= cpts.size());
+        start = offset_end;
+
+        size_t prev_end = offset_ini;
+        auto _add_token = [&] (const size_t end) {
+            assert(prev_end <= end && end <= offset_end);
+            if (end > prev_end) {
+                bpe_offsets.push_back(end - prev_end);
+            }
+            prev_end = end;
+        };
+
+        size_t pos = offset_ini;
+        while (pos < offset_end) {
+            if (!unicode_cpt_flags_from_cpt(cpts[pos]).is_number) {
+                pos++;
+                continue;
+            }
+            _add_token(pos);
+            while (pos < offset_end && unicode_cpt_flags_from_cpt(cpts[pos]).is_number) {
+                pos++;
+            }
+            _add_token(pos);
+        }
+        _add_token(offset_end);
+    }
+
+    return bpe_offsets;
+}
+
+// CJK runs: Hiragana, Katakana and CJK unified ideographs ranges
+// shared by the flint, deepseek3, hunyuan-dense, joyai, hy-v4 and spark2_5 pre-tokenizers
+std::vector<size_t> unicode_split_cjk(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
+    std::vector<size_t> bpe_offsets;
+    bpe_offsets.reserve(offsets.size());
+
+    const auto is_cjk = [] (uint32_t cpt) {
+        return (cpt >= 0x4E00 && cpt <= 0x9FA5) ||
+               (cpt >= 0x3040 && cpt <= 0x309F) ||
+               (cpt >= 0x30A0 && cpt <= 0x30FF);
+    };
+
+    size_t start = 0;
+    for (auto offset : offsets) {
+        const size_t offset_ini = start;
+        const size_t offset_end = start + offset;
+        assert(offset_end <= cpts.size());
+        start = offset_end;
+
+        size_t prev_end = offset_ini;
+        auto _add_token = [&] (const size_t end) {
+            assert(prev_end <= end && end <= offset_end);
+            if (end > prev_end) {
+                bpe_offsets.push_back(end - prev_end);
+            }
+            prev_end = end;
+        };
+
+        size_t pos = offset_ini;
+        while (pos < offset_end) {
+            if (!is_cjk(cpts[pos])) {
+                pos++;
+                continue;
+            }
+            _add_token(pos);
+            while (pos < offset_end && is_cjk(cpts[pos])) {
+                pos++;
+            }
+            _add_token(pos);
+        }
+        _add_token(offset_end);
+    }
+
+    return bpe_offsets;
+}
+
+// youtu first pattern: runs of Hangul, fullwidth punctuation, Bopomofo or CJK, one alternative per run
+std::vector<size_t> unicode_split_youtu(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
+    std::vector<size_t> bpe_offsets;
+    bpe_offsets.reserve(offsets.size());
+
+    const auto class_of = [] (uint32_t cpt) -> int {
+        // the fallback remaps non-ASCII whitespace before matching, so it never hits these classes
+        if (unicode_cpt_flags_from_cpt(cpt).is_whitespace) {
+            return 0;
+        }
+        if ((cpt >= 0xAC00 && cpt <= 0xD7A3) || (cpt >= 0x3131 && cpt <= 0x318E)) {
+            return 1;
+        }
+        if (cpt == 0xFF01 || cpt == 0x2026 || cpt == 0x201C || cpt == 0x201D ||
+            cpt == 0x2018 || cpt == 0x2019 || cpt == 0x2014 || cpt == 0xFF1A ||
+            cpt == 0xFF1B || cpt == 0xFF0C ||
+            (cpt >= 0x3001 && cpt <= 0x303F) || (cpt >= 0xFE30 && cpt <= 0xFE4F)) {
+            return 2;
+        }
+        if (cpt >= 0x3105 && cpt <= 0x312F) {
+            return 3;
+        }
+        if ((cpt >= 0x4E00 && cpt <= 0x9FA5) || (cpt >= 0x3040 && cpt <= 0x309F) ||
+            (cpt >= 0x30A0 && cpt <= 0x30FF)) {
+            return 4;
+        }
+        return 0;
+    };
+
+    size_t start = 0;
+    for (auto offset : offsets) {
+        const size_t offset_ini = start;
+        const size_t offset_end = start + offset;
+        assert(offset_end <= cpts.size());
+        start = offset_end;
+
+        size_t prev_end = offset_ini;
+        auto _add_token = [&] (const size_t end) {
+            assert(prev_end <= end && end <= offset_end);
+            if (end > prev_end) {
+                bpe_offsets.push_back(end - prev_end);
+            }
+            prev_end = end;
+        };
+
+        size_t pos = offset_ini;
+        while (pos < offset_end) {
+            const int cls = class_of(cpts[pos]);
+            if (cls == 0) {
+                pos++;
+                continue;
+            }
+            _add_token(pos);
+            while (pos < offset_end && class_of(cpts[pos]) == cls) {
+                pos++;
+            }
+            _add_token(pos);
+        }
+        _add_token(offset_end);
+    }
+
+    return bpe_offsets;
+}
+
+// flint pre-tokenizer, part 3: case-split words, punctuation runs, whitespace runs
+std::vector<size_t> unicode_split_flint_words(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
+    std::vector<size_t> bpe_offsets;
+    bpe_offsets.reserve(offsets.size());
+
+    static const uint32_t OUT_OF_RANGE = 0xFFFFFFFF;
+
+    size_t start = 0;
+    for (auto offset : offsets) {
+        const size_t offset_ini = start;
+        const size_t offset_end = start + offset;
+        assert(offset_end <= cpts.size());
+        start = offset_end;
+
+        auto _get_cpt = [&] (const size_t pos) -> uint32_t {
+            return (offset_ini <= pos && pos < offset_end) ? cpts[pos] : OUT_OF_RANGE;
+        };
         auto _get_flags = [&] (const size_t pos) -> unicode_cpt_flags {
             return (offset_ini <= pos && pos < offset_end) ? unicode_cpt_flags_from_cpt(cpts[pos]) : unicode_cpt_flags{};
         };
-
-        size_t _prev_end = offset_ini;
-        auto _add_token = [&] (const size_t end) -> size_t {
-            assert(_prev_end <= end && end <= offset_end);
-            size_t len = end - _prev_end;
-            if (len > 0) {
-                bpe_offsets.push_back(len);
-            }
-            _prev_end = end;
-            return len;
+        // [\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]: letters except lowercase, plus marks
+        auto _is_upper_class = [&] (const size_t pos) {
+            const auto f = _get_flags(pos);
+            return f.is_accent_mark || (f.is_letter && !f.is_lowercase);
+        };
+        // [\p{Ll}\p{Lm}\p{Lo}\p{M}]: letters except uppercase, plus marks (Lt shares the Lm/Lo byte)
+        auto _is_lower_class = [&] (const size_t pos) {
+            const auto f = _get_flags(pos);
+            return f.is_accent_mark || (f.is_letter && !f.is_uppercase && !f.is_titlecase);
+        };
+        auto _is_ps = [&] (const size_t pos) {
+            const auto f = _get_flags(pos);
+            return f.is_punctuation || f.is_symbol;
         };
 
-        for (size_t pos = offset_ini; pos < offset_end; ) {
+        size_t prev_end = offset_ini;
+        auto _add_token = [&] (const size_t end) {
+            assert(prev_end <= end && end <= offset_end);
+            if (end > prev_end) {
+                bpe_offsets.push_back(end - prev_end);
+            }
+            prev_end = end;
+        };
+
+        // optional contraction suffix (?i:'s|'t|'re|'ve|'m|'ll|'d)
+        auto _contraction = [&] (size_t end) -> size_t {
+            if (_get_cpt(end) == '\'' && end + 1 < offset_end) {
+                const uint32_t c1 = unicode_fold_contraction(_get_cpt(end + 1));
+                if (c1 == 's' || c1 == 't' || c1 == 'm' || c1 == 'd') {
+                    end += 2;
+                } else if (end + 2 < offset_end) {
+                    const uint32_t c2 = unicode_fold_contraction(_get_cpt(end + 2));
+                    const bool re = c1 == 'r' && c2 == 'e';
+                    const bool ve = c1 == 'v' && c2 == 'e';
+                    const bool ll = c1 == 'l' && c2 == 'l';
+                    if (re || ve || ll) {
+                        end += 3;
+                    }
+                }
+            }
+            return end;
+        };
+
+        // [\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+
+        auto _word_alt1 = [&] (const size_t pos) -> size_t {
+            size_t upper_end = pos;
+            while (_is_upper_class(upper_end)) {
+                upper_end++;
+            }
+            size_t end = pos;
+            if (_is_lower_class(upper_end)) {
+                end = upper_end;
+                while (_is_lower_class(end)) {
+                    end++;
+                }
+            } else {
+                // gives back chars until [lower]+ can match, i.e. down to the last lower-class char
+                for (size_t i = upper_end; i > pos; i--) {
+                    if (_is_lower_class(i - 1)) {
+                        end = i;
+                        break;
+                    }
+                }
+            }
+            return end == pos ? pos : _contraction(end);
+        };
+
+        // [\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*
+        auto _word_alt2 = [&] (const size_t pos) -> size_t {
+            size_t end = pos;
+            while (_is_upper_class(end)) {
+                end++;
+            }
+            if (end == pos) {
+                return pos;
+            }
+            while (_is_lower_class(end)) {
+                end++;
+            }
+            return _contraction(end);
+        };
+
+        // [^\r\n\p{L}\p{N}]
+        auto _lead = [&] (const size_t pos) -> bool {
+            const uint32_t cpt = _get_cpt(pos);
             const auto flags = _get_flags(pos);
+            return !(cpt == '\r' || cpt == '\n' || flags.is_letter || flags.is_number);
+        };
 
-            // Handle digit sequences with special splitting logic
-            if (flags.is_number) {
-                size_t digit_start = pos;
-                size_t digit_count = 0;
+        for (size_t pos = offset_ini; pos < offset_end; /* pos++ */) {
+            const uint32_t cpt = _get_cpt(pos);
 
-                // Count consecutive digits
-                while (_get_flags(pos).is_number && pos < offset_end) {
-                    digit_count++;
-                    pos++;
+            // words: the optional leading [^\r\n\p{L}\p{N}] is tried first within each alternative
+            size_t word_end = pos;
+            if (_lead(pos)) {
+                const size_t e = _word_alt1(pos + 1);
+                if (e > pos + 1) {
+                    word_end = e;
                 }
-
-                // Split based on total length modulo 3
-                size_t remainder = digit_count % 3;
-                size_t current = digit_start;
-
-                // Emit leading 1-2 digits if needed
-                if (remainder > 0) {
-                    _add_token(current + remainder);
-                    current += remainder;
+            }
+            if (word_end == pos) {
+                word_end = _word_alt1(pos);
+            }
+            if (word_end == pos && _lead(pos)) {
+                const size_t e = _word_alt2(pos + 1);
+                if (e > pos + 1) {
+                    word_end = e;
                 }
-
-                // Emit groups of 3
-                while (current < digit_start + digit_count) {
-                    _add_token(current + 3);
-                    current += 3;
-                }
+            }
+            if (word_end == pos) {
+                word_end = _word_alt2(pos);
+            }
+            if (word_end > pos) {
+                _add_token(pos);
+                _add_token(word_end);
+                pos = word_end;
                 continue;
             }
 
-            // For non-digits, just move forward
+            //  ?[\p{P}\p{S}]+[\r\n]*
+            size_t ps_ini = pos;
+            if (cpt == ' ' && _is_ps(pos + 1)) {
+                ps_ini = pos + 1;
+            } else if (!_is_ps(pos)) {
+                ps_ini = offset_end;
+            }
+            if (ps_ini < offset_end) {
+                size_t end = ps_ini;
+                while (_is_ps(end)) {
+                    end++;
+                }
+                while (_get_cpt(end) == '\r' || _get_cpt(end) == '\n') {
+                    end++;
+                }
+                _add_token(pos);
+                _add_token(end);
+                pos = end;
+                continue;
+            }
+
+            // whitespace runs: \s*[\r\n]+ then \s+(?!\S) then \s+
+            size_t num_whitespaces = 0;
+            size_t last_end_r_or_n = 0;
+            while (_get_flags(pos + num_whitespaces).is_whitespace) {
+                const uint32_t c = _get_cpt(pos + num_whitespaces);
+                if (c == '\r' || c == '\n') {
+                    last_end_r_or_n = pos + num_whitespaces + 1;
+                }
+                num_whitespaces++;
+            }
+            if (last_end_r_or_n > 0) {
+                _add_token(pos);
+                _add_token(last_end_r_or_n);
+                pos = last_end_r_or_n;
+                continue;
+            }
+            if (num_whitespaces > 1 && _get_cpt(pos + num_whitespaces) != OUT_OF_RANGE) {
+                _add_token(pos);
+                _add_token(pos + num_whitespaces - 1);
+                pos += num_whitespaces - 1;
+                continue;
+            }
+            if (num_whitespaces > 0) {
+                _add_token(pos);
+                _add_token(pos + num_whitespaces);
+                pos += num_whitespaces;
+                continue;
+            }
+
+            // no alternative matches: leave the char as a gap chunk
             pos++;
         }
-
-        // Add any remaining content
-        if (_prev_end < offset_end) {
-            _add_token(offset_end);
-        }
+        _add_token(offset_end);
     }
 
     return bpe_offsets;
@@ -2484,9 +2967,10 @@ static std::vector<size_t> unicode_regex_split_custom_afmoe(const std::vector<ui
 
 // regex: [^\n]+|[\n]+
 // splits text into runs of non-newline characters and runs of newline characters
-static std::vector<size_t> unicode_regex_split_custom_newlines(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
+std::vector<size_t> unicode_split_newlines(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
     std::vector<size_t> bpe_offsets;
     bpe_offsets.reserve(offsets.size());
+
 
     size_t start = 0;
     for (auto offset : offsets) {
@@ -2511,9 +2995,10 @@ static std::vector<size_t> unicode_regex_split_custom_newlines(const std::vector
 
 // regex:  ?[\u4e00-\u9fa5\u3040-\u309f\u30a0-\u30ff]+| ?(?:(?:(?![\u4e00-\u9fa5\u3040-\u309f\u30a0-\u30ff])\p{L})\p{M}*)+(?: (?:(?:(?![\u4e00-\u9fa5\u3040-\u309f\u30a0-\u30ff])\p{L})\p{M}*)+)*|\p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+
 // Raon-1 mini: CJK runs are split from other letters, letter runs keep marks and can span one space, digits are grouped by 3 from the right
-static std::vector<size_t> unicode_regex_split_custom_raon(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
+std::vector<size_t> unicode_split_raon(const std::vector<uint32_t> & cpts, const std::vector<size_t> & offsets) {
     std::vector<size_t> bpe_offsets;
     bpe_offsets.reserve(offsets.size());
+
 
     size_t start = 0;
     for (auto offset : offsets) {
@@ -2679,48 +3164,11 @@ static std::vector<size_t> unicode_regex_split_custom_raon(const std::vector<uin
     return bpe_offsets;
 }
 
-static std::vector<size_t> unicode_regex_split_custom(const std::vector<uint32_t> & cpts, const std::string & regex_expr, const std::vector<size_t> & offsets) {
-    std::vector<size_t> bpe_offsets;
-
-    if (regex_expr == "'s|'t|'re|'ve|'m|'ll|'d| ?\\p{L}+| ?\\p{N}+| ?[^\\s\\p{L}\\p{N}]+|\\s+(?!\\S)") {
-        bpe_offsets = unicode_regex_split_custom_gpt2(cpts, offsets);
-    } else if (
-            regex_expr == "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+" ||
-            regex_expr == "(?:'[sS]|'[tT]|'[rR][eE]|'[vV][eE]|'[mM]|'[lL][lL]|'[dD])|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}{1,3}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+") {
-        bpe_offsets = unicode_regex_split_custom_llama3(cpts, offsets);
-    } else if (
-           regex_expr == "(?:'[sS]|'[tT]|'[rR][eE]|'[vV][eE]|'[mM]|'[lL][lL]|'[dD])|[^\\r\\n\\p{L}\\p{N}]?\\p{L}+|\\p{N}| ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+") {
-        bpe_offsets = unicode_regex_split_custom_qwen2(cpts, offsets);
-    } else if (
-           regex_expr == "(?:'[sS]|'[tT]|'[rR][eE]|'[vV][eE]|'[mM]|'[lL][lL]|'[dD])|[^\\r\\n\\p{L}\\p{N}]?[\\p{L}\\p{M}]+|\\p{N}| ?[^\\s\\p{L}\\p{M}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+") {
-        bpe_offsets = unicode_regex_split_custom_qwen35(cpts, offsets);
-    } else if (regex_expr == "\\p{Han}+") {
-        // K2's first pattern - handle all K2 patterns together
-        bpe_offsets = unicode_regex_split_custom_kimi_k2(cpts, offsets);
-    } else if (regex_expr == "\\p{AFMoE_digits}") {
-        // AFMOE digit pattern - use custom implementation for proper splitting
-        bpe_offsets = unicode_regex_split_custom_afmoe(cpts, offsets);
-    } else if (regex_expr == "[^\\n]+|[\\n]+") {
-        bpe_offsets = unicode_regex_split_custom_newlines(cpts, offsets);
-    } else if (regex_expr == "\\d{1,3}(?=(?:\\d{3})*\\b)") {
-        // tiny_aya digit grouping pattern from tokenizer.json:
-        //   {"type": "Split", "pattern": {"Regex": "\\d{1,3}(?=(?:\\d{3})*\\b)"}, "behavior": "Isolated"}
-        // Splits digits into groups of 3 from the right (e.g., 1234567 -> 1, 234, 567)
-        // TODO: Revisit this regex, in case there are any subtle tokenization differences with the original regex.
-        bpe_offsets = unicode_regex_split_custom_afmoe(cpts, offsets);
-    } else if (regex_expr == " ?[\u4e00-\u9fa5\u3040-\u309f\u30a0-\u30ff]+| ?(?:(?:(?![\u4e00-\u9fa5\u3040-\u309f\u30a0-\u30ff])\\p{L})\\p{M}*)+(?: (?:(?:(?![\u4e00-\u9fa5\u3040-\u309f\u30a0-\u30ff])\\p{L})\\p{M}*)+)*|\\p{N}{1,3}(?=(?:\\p{N}{3})*(?!\\p{N}))| ?[^\\s\\p{L}\\p{N}]+[\\r\\n/]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+") {
-        // Raon-1 mini: must match the LLAMA_VOCAB_PRE_TYPE_RAON regex in llama-vocab.cpp byte for byte
-        bpe_offsets = unicode_regex_split_custom_raon(cpts, offsets);
-    }
-
-    return bpe_offsets;
-}
-
 //
 // interface
 //
 
-static void unicode_cpt_to_utf8(uint32_t cpt, std::string & out) {
+void unicode_cpt_to_utf8(uint32_t cpt, std::string & out) {
     if (/* 0x00 <= cpt && */ cpt <= 0x7f) {
         out.push_back(static_cast<char>(cpt));
     } else if (cpt <= 0x7ff) {
@@ -2740,7 +3188,6 @@ static void unicode_cpt_to_utf8(uint32_t cpt, std::string & out) {
     }
 }
 
-
 std::string unicode_cpt_to_utf8(uint32_t cpt) {
     std::string result;
     unicode_cpt_to_utf8(cpt, result);
@@ -2759,61 +3206,6 @@ std::vector<uint32_t> unicode_cpts_normalize_nfd(const std::vector<uint32_t> & c
     }
     return result;
 }
-
-std::vector<uint32_t> unicode_cpts_from_utf8(const std::string & utf8) {
-    std::vector<uint32_t> result;
-    result.reserve(utf8.size());
-    size_t offset = 0;
-    while (offset < utf8.size()) {
-        try {
-            result.push_back(unicode_cpt_from_utf8(utf8, offset));
-        }
-        catch (const std::invalid_argument & /*ex*/) {
-            // Silently ignore invalid UTF-8 input to avoid leaking the exception beyond llama_tokenize
-            ++offset;
-            result.emplace_back(0xFFFD); // replacement character
-        }
-    }
-    return result;
-}
-
-unicode_cpt_flags unicode_cpt_flags_from_cpt(const uint32_t cpt) {
-    static const unicode_cpt_flags undef(unicode_cpt_flags::UNDEFINED);
-    static const auto cpt_flags = unicode_cpt_flags_array();
-    return cpt < cpt_flags.size() ? cpt_flags[cpt] : undef;
-}
-
-unicode_cpt_flags unicode_cpt_flags_from_utf8(const std::string & utf8) {
-    static const unicode_cpt_flags undef(unicode_cpt_flags::UNDEFINED);
-    if (utf8.empty()) {
-        return undef;  // undefined
-    }
-    size_t offset = 0;
-    return unicode_cpt_flags_from_cpt(unicode_cpt_from_utf8(utf8, offset));
-}
-
-const std::string & unicode_byte_to_utf8(uint8_t byte) {
-    static const std::array<std::string, 256> map = unicode_byte_to_utf8_map();
-    return map[byte];
-}
-
-uint8_t unicode_utf8_to_byte(const std::string & utf8) {
-    static std::unordered_map<std::string, uint8_t> map = unicode_utf8_to_byte_map();
-    return map.at(utf8);
-}
-
-uint32_t unicode_tolower(uint32_t cpt) {
-    // binary search
-    auto it = std::lower_bound(unicode_map_lowercase.begin(), unicode_map_lowercase.end(), cpt,
-        [](const std::pair<uint32_t, uint32_t> & pair, uint32_t value) {
-            return pair.first < value;
-        });
-    if (it != unicode_map_lowercase.end() && it->first == cpt) {
-        return it->second;
-    }
-    return cpt;  // Return the original code point if no lowercase mapping is found
-}
-
 
 static uint8_t unicode_canonical_class(uint32_t cpt) {
     const auto it = unicode_combining_class.find(cpt);
@@ -2901,17 +3293,46 @@ std::vector<uint32_t> unicode_cpts_normalize_nfc(const std::vector<uint32_t> & c
     return result;
 }
 
-static std::vector<int> unicode_cpt_to_byte_map() {
-    std::vector<int> map;
-    for (int ch = 0; ch < 256; ++ch) {
-        size_t offset = 0;
-        const uint32_t cpt = unicode_cpt_from_utf8(unicode_byte_to_utf8(ch), offset);
-        if (cpt >= map.size()) {
-            map.resize(cpt + 1, -1);
+std::vector<uint32_t> unicode_cpts_from_utf8(const std::string & utf8) {
+    std::vector<uint32_t> result;
+    result.reserve(utf8.size());
+    size_t offset = 0;
+    while (offset < utf8.size()) {
+        try {
+            result.push_back(unicode_cpt_from_utf8(utf8, offset));
         }
-        map[cpt] = ch;
+        catch (const std::invalid_argument & /*ex*/) {
+            // Silently ignore invalid UTF-8 input to avoid leaking the exception beyond llama_tokenize
+            ++offset;
+            result.emplace_back(0xFFFD); // replacement character
+        }
     }
-    return map;
+    return result;
+}
+
+unicode_cpt_flags unicode_cpt_flags_from_cpt(const uint32_t cpt) {
+    static const unicode_cpt_flags undef(unicode_cpt_flags::UNDEFINED);
+    static const auto cpt_flags = unicode_cpt_flags_array();
+    return cpt < cpt_flags.size() ? cpt_flags[cpt] : undef;
+}
+
+unicode_cpt_flags unicode_cpt_flags_from_utf8(const std::string & utf8) {
+    static const unicode_cpt_flags undef(unicode_cpt_flags::UNDEFINED);
+    if (utf8.empty()) {
+        return undef;  // undefined
+    }
+    size_t offset = 0;
+    return unicode_cpt_flags_from_cpt(unicode_cpt_from_utf8(utf8, offset));
+}
+
+const std::string & unicode_byte_to_utf8(uint8_t byte) {
+    static const std::array<std::string, 256> map = unicode_byte_to_utf8_map();
+    return map[byte];
+}
+
+uint8_t unicode_utf8_to_byte(const std::string & utf8) {
+    static std::unordered_map<std::string, uint8_t> map = unicode_utf8_to_byte_map();
+    return map.at(utf8);
 }
 
 uint8_t unicode_cpt_to_byte(uint32_t cpt) {
@@ -2920,6 +3341,18 @@ uint8_t unicode_cpt_to_byte(uint32_t cpt) {
         throw std::out_of_range("unicode_cpt_to_byte: not a byte token code point");
     }
     return map[cpt];
+}
+
+uint32_t unicode_tolower(uint32_t cpt) {
+    // binary search
+    auto it = std::lower_bound(unicode_map_lowercase.begin(), unicode_map_lowercase.end(), cpt,
+        [](const std::pair<uint32_t, uint32_t> & pair, uint32_t value) {
+            return pair.first < value;
+        });
+    if (it != unicode_map_lowercase.end() && it->first == cpt) {
+        return it->second;
+    }
+    return cpt;  // Return the original code point if no lowercase mapping is found
 }
 
 bool unicode_cpt_is_han(uint32_t cpt) {
@@ -2953,14 +3386,6 @@ bool unicode_cpt_is_han(uint32_t cpt) {
 
     return false;
 }
-
-// Internal: when blob_out != nullptr, fill blob and return empty vector; else return words.
-static std::vector<std::string> unicode_regex_split_impl(
-        const std::string & text,
-        const std::vector<std::string> & regex_exprs,
-        bool byte_encode,
-        unicode_pretok_blob * blob_out);
-
 
 // WHY (0124): mixed megaprompts still decode the whole string to uint32 before 0122/0123
 // cpt islands. Byte-level islands run ascii_bytes_seg on ASCII gaps and only decode
@@ -3083,13 +3508,6 @@ static void unicode_append_cpt_lens_as_bytes(
     }
 }
 
-enum class unicode_byte_mixed_family {
-    Qwen2,
-    Qwen35,
-    Gpt2,
-    Llama3,
-};
-
 static inline bool unicode_cpt_is_letter_or_mark_run(uint32_t c) {
     if (c < 128u) {
         return unicode_cpt_is_ascii_letter(c);
@@ -3101,7 +3519,7 @@ static inline bool unicode_cpt_is_letter_or_mark_run(uint32_t c) {
 // Returns false → caller falls through to full cpt decode path.
 static bool unicode_regex_split_try_byte_mixed(
         const std::string & text,
-        unicode_byte_mixed_family family,
+        unicode_pretok_family family,
         bool byte_encode,
         unicode_pretok_blob * blob_out,
         std::vector<std::string> * words_out) {
@@ -3114,7 +3532,7 @@ static bool unicode_regex_split_try_byte_mixed(
     byte_offsets.reserve(std::max<size_t>(1, n / 3));
 
     auto is_letter = [&](uint32_t c) -> bool {
-        if (family == unicode_byte_mixed_family::Qwen35) {
+        if (family == unicode_pretok_family::qwen35) {
             return unicode_cpt_is_letter_or_mark_run(c);
         }
         if (c < 128u) {
@@ -3137,9 +3555,9 @@ static bool unicode_regex_split_try_byte_mixed(
     while (i < n) {
         size_t j = unicode_find_non_ascii_byte(bytes, i, n);
         if (j == n) {
-            if (family == unicode_byte_mixed_family::Gpt2) {
+            if (family == unicode_pretok_family::gpt2) {
                 unicode_regex_split_gpt2_ascii_bytes_seg(bytes, i, n, byte_offsets);
-            } else if (family == unicode_byte_mixed_family::Llama3) {
+            } else if (family == unicode_pretok_family::llama3) {
                 unicode_regex_split_llama3_ascii_bytes_seg(bytes, i, n, byte_offsets);
             } else {
                 unicode_regex_split_qwen2_ascii_bytes_seg(bytes, i, n, byte_offsets);
@@ -3156,7 +3574,7 @@ static bool unicode_regex_split_try_byte_mixed(
 
         size_t L = j;
         size_t R = j_end;
-        const bool gpt2 = (family == unicode_byte_mixed_family::Gpt2);
+        const bool gpt2 = (family == unicode_pretok_family::gpt2);
 
         if (is_letter(c0)) {
             // Expand left through letters.
@@ -3186,7 +3604,7 @@ static bool unicode_regex_split_try_byte_mixed(
                         return false;
                     }
                     if (pc != '\r' && pc != '\n' && !is_letter(pc) && !is_number(pc)) {
-                        if (family == unicode_byte_mixed_family::Qwen35) {
+                        if (family == unicode_pretok_family::qwen35) {
                             const auto pf = unicode_flags_for_cpt_hot(pc);
                             if (!pf.is_accent_mark) {
                                 L = prev;
@@ -3249,7 +3667,7 @@ static bool unicode_regex_split_try_byte_mixed(
                     return false;
                 }
                 const auto f = unicode_flags_for_cpt_hot(pc);
-                if (family == unicode_byte_mixed_family::Qwen35) {
+                if (family == unicode_pretok_family::qwen35) {
                     if (f.is_whitespace || f.is_letter || f.is_accent_mark || f.is_number || !f.as_uint()) {
                         break;
                     }
@@ -3271,9 +3689,9 @@ static bool unicode_regex_split_try_byte_mixed(
         }
 
         if (L > i) {
-            if (family == unicode_byte_mixed_family::Gpt2) {
+            if (family == unicode_pretok_family::gpt2) {
                 unicode_regex_split_gpt2_ascii_bytes_seg(bytes, i, L, byte_offsets);
-            } else if (family == unicode_byte_mixed_family::Llama3) {
+            } else if (family == unicode_pretok_family::llama3) {
                 unicode_regex_split_llama3_ascii_bytes_seg(bytes, i, L, byte_offsets);
             } else {
                 unicode_regex_split_qwen2_ascii_bytes_seg(bytes, i, L, byte_offsets);
@@ -3284,11 +3702,11 @@ static bool unicode_regex_split_try_byte_mixed(
             return false;
         }
         island_lens.clear();
-        if (family == unicode_byte_mixed_family::Gpt2) {
+        if (family == unicode_pretok_family::gpt2) {
             unicode_regex_split_gpt2_unicode_seg(island_cpts, 0, island_cpts.size(), island_lens);
-        } else if (family == unicode_byte_mixed_family::Llama3) {
-            unicode_regex_split_llama3_unicode_seg(island_cpts, 0, island_cpts.size(), island_lens);
-        } else if (family == unicode_byte_mixed_family::Qwen35) {
+        } else if (family == unicode_pretok_family::llama3) {
+            unicode_regex_split_llama3_unicode_seg(island_cpts, 0, island_cpts.size(), island_lens, true);
+        } else if (family == unicode_pretok_family::qwen35) {
             unicode_regex_split_qwen35_unicode_seg(island_cpts, 0, island_cpts.size(), island_lens);
         } else {
             unicode_regex_split_qwen2_unicode_seg(island_cpts, 0, island_cpts.size(), island_lens);
@@ -3311,339 +3729,57 @@ static bool unicode_regex_split_try_byte_mixed(
     return false;
 }
 
-bool unicode_regex_split_try_blob(
+bool unicode_pretok_try_bytes(
         const std::string & text,
-        const std::vector<std::string> & regex_exprs,
+        unicode_pretok_family family,
         bool byte_encode,
-        unicode_pretok_blob & out) {
-    // Opt-out for same-binary A/B vs vector<string> materialize.
-    if (getenv("LLAMA_BPE_NO_PRETOK_BLOB") != nullptr) {
+        unicode_pretok_blob * blob_out,
+        std::vector<std::string> * words_out) {
+    if (family == unicode_pretok_family::none || !unicode_want_ascii_pretok()) {
         return false;
     }
-    // WHY (0121): always fill blob (ASCII custom or general cpt path) so mixed Unicode
-    // megaprompts also skip ~N std::string pretok words.
-    (void) unicode_regex_split_impl(text, regex_exprs, byte_encode, &out);
-    return true;
-}
 
-std::vector<std::string> unicode_regex_split(const std::string & text, const std::vector<std::string> & regex_exprs, bool byte_encode) {
-    return unicode_regex_split_impl(text, regex_exprs, byte_encode, nullptr);
-}
-
-// Internal: when blob_out != nullptr, fill blob and return empty vector; else return words.
-static std::vector<std::string> unicode_regex_split_impl(
-        const std::string & text,
-        const std::vector<std::string> & regex_exprs,
-        bool byte_encode,
-        unicode_pretok_blob * blob_out) {
     // WHY (0114–0116): all-ASCII custom pretok — skip uint32 decode + cpt_byte_off.
-    if (unicode_want_ascii_pretok() && regex_exprs.size() == 1 && unicode_bytes_are_ascii(text)) {
-        const std::string & expr = regex_exprs[0];
+    if (unicode_bytes_are_ascii(text)) {
         std::vector<size_t> bpe_offsets;
         bpe_offsets.reserve(std::max<size_t>(1, text.size() / 3));
         const unsigned char * bytes = (const unsigned char *) text.data();
-        bool handled = false;
-        if (unicode_is_qwen2_regex_expr(expr) || unicode_is_qwen35_regex_expr(expr)) {
-            unicode_regex_split_qwen2_ascii_bytes_seg(bytes, 0, text.size(), bpe_offsets);
-            handled = true;
-        } else if (unicode_is_gpt2_regex_expr(expr)) {
-            unicode_regex_split_gpt2_ascii_bytes_seg(bytes, 0, text.size(), bpe_offsets);
-            handled = true;
-        } else if (unicode_is_llama3_regex_expr(expr)) {
-            unicode_regex_split_llama3_ascii_bytes_seg(bytes, 0, text.size(), bpe_offsets);
-            handled = true;
+        switch (family) {
+            case unicode_pretok_family::qwen2:
+            case unicode_pretok_family::qwen35:
+                unicode_regex_split_qwen2_ascii_bytes_seg(bytes, 0, text.size(), bpe_offsets);
+                break;
+            case unicode_pretok_family::gpt2:
+                unicode_regex_split_gpt2_ascii_bytes_seg(bytes, 0, text.size(), bpe_offsets);
+                break;
+            case unicode_pretok_family::llama3:
+                unicode_regex_split_llama3_ascii_bytes_seg(bytes, 0, text.size(), bpe_offsets);
+                break;
+            case unicode_pretok_family::none:
+                return false;
         }
-        if (handled) {
-            if (blob_out) {
-                unicode_fill_blob_from_byte_offsets(text, bpe_offsets, byte_encode, *blob_out);
-                return {};
-            }
-            return unicode_words_from_byte_offsets(text, bpe_offsets, byte_encode);
+        if (blob_out) {
+            unicode_fill_blob_from_byte_offsets(text, bpe_offsets, byte_encode, *blob_out);
+            return true;
         }
+        if (words_out) {
+            *words_out = unicode_words_from_byte_offsets(text, bpe_offsets, byte_encode);
+            return true;
+        }
+        return false;
     }
 
     // WHY (0124): ASCII-majority mixed — byte islands before full uint32 decode.
-    if (unicode_want_ascii_pretok() && regex_exprs.size() == 1) {
-        const std::string & expr = regex_exprs[0];
-        unicode_byte_mixed_family fam;
-        bool try_mixed = false;
-        if (unicode_is_qwen2_regex_expr(expr)) {
-            fam = unicode_byte_mixed_family::Qwen2;
-            try_mixed = true;
-        } else if (unicode_is_qwen35_regex_expr(expr)) {
-            fam = unicode_byte_mixed_family::Qwen35;
-            try_mixed = true;
-        } else if (unicode_is_gpt2_regex_expr(expr)) {
-            fam = unicode_byte_mixed_family::Gpt2;
-            try_mixed = true;
-        } else if (unicode_is_llama3_regex_expr(expr)) {
-            fam = unicode_byte_mixed_family::Llama3;
-            try_mixed = true;
-        }
-        if (try_mixed) {
-            if (blob_out) {
-                if (unicode_regex_split_try_byte_mixed(text, fam, byte_encode, blob_out, nullptr)) {
-                    return {};
-                }
-            } else {
-                std::vector<std::string> words;
-                if (unicode_regex_split_try_byte_mixed(text, fam, byte_encode, nullptr, &words)) {
-                    return words;
-                }
-            }
-        }
-    }
+    return unicode_regex_split_try_byte_mixed(text, family, byte_encode, blob_out, words_out);
+}
 
-    // unicode categories
-    static const std::map<std::string, int> k_ucat_enum = {
-        { "\\p{N}", unicode_cpt_flags::NUMBER },
-        { "\\p{L}", unicode_cpt_flags::LETTER },
-        { "\\p{P}", unicode_cpt_flags::PUNCTUATION },
-        { "\\p{M}", unicode_cpt_flags::ACCENT_MARK },
-        { "\\p{S}", unicode_cpt_flags::SYMBOL },
-        { "\\p{Lu}", unicode_cpt_flags::LETTER }, // Uppercase letter
-        { "\\p{Ll}", unicode_cpt_flags::LETTER }, // Lowercase letter
-        { "\\p{Lt}", unicode_cpt_flags::LETTER }, // Titlecase letter
-        { "\\p{Lm}", unicode_cpt_flags::LETTER }, // Modifier letter
-        { "\\p{Lo}", unicode_cpt_flags::LETTER }, // Other letter
-    };
-
-    static const std::map<int, int> k_ucat_cpt = {
-        { unicode_cpt_flags::NUMBER,      0xD1 },
-        { unicode_cpt_flags::LETTER,      0xD2 },
-        { unicode_cpt_flags::PUNCTUATION, 0xD3 },
-        { unicode_cpt_flags::ACCENT_MARK, 0xD4 },
-        { unicode_cpt_flags::SYMBOL,      0xD5 },
-    };
-
-    static const std::map<int, std::string> k_ucat_map = {
-        { unicode_cpt_flags::NUMBER,      "\x30-\x39" }, // 0-9
-        { unicode_cpt_flags::LETTER,      "\x41-\x5A\x61-\x7A" }, // A-Za-z
-        { unicode_cpt_flags::PUNCTUATION, "\x21-\x23\x25-\x2A\x2C-\x2F\x3A-\x3B\x3F-\x40\\\x5B-\\\x5D\x5F\\\x7B\\\x7D" }, // !-#%-*,-/:-;?-@\[-\]_\{\}
-        { unicode_cpt_flags::ACCENT_MARK, "" }, // no sub-128 codepoints
-        { unicode_cpt_flags::SYMBOL,      "\\\x24\\\x2B\x3C-\x3E\x5E\x60\\\x7C\\\x7E" }, // $+<=>^`|~
-    };
-
-    // WHY (0109): decode once and keep byte offsets so valid UTF-8 pretoks can be
-    // materialized with substr (no per-cpt utf8 rebuild). Invalid UTF-8 still uses
-    // the FFFD rebuild path for identity with unicode_cpts_from_utf8.
-    std::vector<uint32_t> cpts;
-    std::vector<size_t> cpt_byte_off;
-    cpts.reserve(text.size());
-    cpt_byte_off.reserve(text.size() + 1);
-    cpt_byte_off.push_back(0);
-    bool had_invalid_utf8 = false;
-    {
-        size_t offset = 0;
-        while (offset < text.size()) {
-            // WHY (0121): mixed megaprompts are still ASCII-majority; skip per-byte
-            // unicode_cpt_from_utf8 for runs of bytes < 0x80 (identity: ASCII cpt == byte).
-            {
-                size_t n = 0;
-                const size_t remain = text.size() - offset;
-                const unsigned char * p = (const unsigned char *) text.data() + offset;
-                while (n + 8 <= remain) {
-                    uint64_t v;
-                    memcpy(&v, p + n, 8);
-                    if (v & 0x8080808080808080ULL) {
-                        break;
-                    }
-                    n += 8;
-                }
-                while (n < remain && p[n] < 0x80) {
-                    ++n;
-                }
-                if (n > 0) {
-                    const size_t base = cpts.size();
-                    cpts.resize(base + n);
-                    for (size_t i = 0; i < n; ++i) {
-                        cpts[base + i] = p[i];
-                        cpt_byte_off.push_back(offset + i + 1);
-                    }
-                    offset += n;
-                    continue;
-                }
-            }
-            try {
-                cpts.push_back(unicode_cpt_from_utf8(text, offset));
-            } catch (const std::invalid_argument &) {
-                ++offset;
-                cpts.push_back(0xFFFD);
-                had_invalid_utf8 = true;
-            }
-            cpt_byte_off.push_back(offset);
-        }
-    }
-
-    // WHY (0109): GPT-2/Llama/Qwen custom splitters never read text_collapsed, but the old
-    // code still built it whenever any regex mentioned \p{L}/\p{N}/… — a full megaprompt
-    // pass before the real scanner. Build lazily only when std::regex fallback needs it.
-    std::string text_collapsed;
-    bool text_collapsed_ready = false;
-    auto ensure_text_collapsed = [&]() {
-        if (text_collapsed_ready) {
-            return;
-        }
-        // generate a "collapsed" representation of the text, where all codepoints are replaced by a single byte
-        // ref: https://github.com/ggml-org/llama.cpp/pull/6920#issuecomment-2081479935
-        text_collapsed.resize(cpts.size());
-        for (size_t i = 0; i < cpts.size(); ++i) {
-            // keep single-byte codepoints as is
-            if (cpts[i] < 128) {
-                text_collapsed[i] = cpts[i];
-                continue;
-            }
-
-            const auto flags = unicode_cpt_flags_from_cpt(cpts[i]);
-
-            if (flags.is_whitespace) {
-                //NOTE: C++ std::regex \s does not mach 0x85, Rust and Python regex does.
-                //text_collapsed[i] = (char) 0x85;  // <Next Line> as whitespace fallback
-                text_collapsed[i] = (char) 0x0B;    // <vertical tab> as whitespace fallback
-            } else if (k_ucat_cpt.find(flags.category_flag()) != k_ucat_cpt.end()) {
-                text_collapsed[i] = k_ucat_cpt.at(flags.category_flag());
-            } else {
-                text_collapsed[i] = (char) 0xD0; // fallback
-            }
-        }
-        text_collapsed_ready = true;
-    };
-
-    std::vector<size_t> bpe_offsets = { cpts.size() };
-
-    for (const auto & regex_expr : regex_exprs) {
-        // first, see if we have an efficient custom regex implementation
-        auto tmp = unicode_regex_split_custom(cpts, regex_expr, bpe_offsets);
-
-        if (!tmp.empty()) {
-            bpe_offsets = std::move(tmp);
-            continue;
-        }
-
-        // fallback to general-purpose std::regex / std::wregex
-        try {
-            // if a unicode category is used in the regex, we use the collapsed text and replace the unicode category
-            // with the corresponding collapsed representation
-            bool use_collapsed = false;
-            for (const auto & ucat : k_ucat_enum) {
-                if (std::string::npos != regex_expr.find(ucat.first)) {
-                    use_collapsed = true;
-                    break;
-                }
-            }
-            const auto cpts_regex = unicode_cpts_from_utf8(regex_expr);
-
-            if (use_collapsed) {
-                ensure_text_collapsed();
-                // sanity-check that the original regex does not contain any non-ASCII characters
-                for (size_t i = 0; i < cpts_regex.size(); ++i) {
-                    if (cpts_regex[i] >= 128) {
-                        throw std::runtime_error("Regex includes both unicode categories and non-ASCII characters - not supported");
-                    }
-                }
-
-                // generate a collapsed representation of the regex
-                std::string regex_expr_collapsed;
-
-                // track if we are inside [], because nested [] are not allowed
-                bool inside = false;
-                for (size_t i = 0; i < regex_expr.size(); ++i) {
-                    if (regex_expr[i] == '[' && (i == 0 || regex_expr[i - 1] != '\\')) {
-                        regex_expr_collapsed += '[';
-                        inside = true;
-                        continue;
-                    }
-
-                    if (inside && regex_expr[i] == ']' && regex_expr[i - 1] != '\\') {
-                        regex_expr_collapsed += ']';
-                        inside = false;
-                        continue;
-                    }
-
-                    // Match \p{...} Unicode properties of varying lengths
-                    if (regex_expr[i + 0] == '\\' && i + 3 < regex_expr.size() &&
-                        regex_expr[i + 1] == 'p' &&
-                        regex_expr[i + 2] == '{') {
-                        // Find the closing brace
-                        size_t closing_brace = regex_expr.find('}', i + 3);
-                        if (closing_brace != std::string::npos && closing_brace <= i + 10) { // reasonable limit
-                            const std::string pat = regex_expr.substr(i, closing_brace - i + 1);
-                            if (k_ucat_enum.find(pat) != k_ucat_enum.end()) {
-                                if (!inside) {
-                                    regex_expr_collapsed += '[';
-                                }
-                                regex_expr_collapsed += k_ucat_cpt.at(k_ucat_enum.at(pat));
-                                regex_expr_collapsed += k_ucat_map.at(k_ucat_enum.at(pat));
-                                if (!inside) {
-                                    regex_expr_collapsed += ']';
-                                }
-                                i = closing_brace;
-                                continue;
-                            }
-                        }
-                    }
-
-                    regex_expr_collapsed += regex_expr[i];
-                }
-
-                //printf("text_collapsed: %s\n", text_collapsed.c_str());
-                //printf("regex_expr_collapsed: %s\n", regex_expr_collapsed.c_str());
-                bpe_offsets = unicode_regex_split_stl(text_collapsed, regex_expr_collapsed, bpe_offsets);
-            } else {
-                // no unicode category used, we can use std::wregex directly
-                std::wstring wregex_expr(cpts_regex.begin(), cpts_regex.end());
-
-                // std::wregex \s does not mach non-ASCII whitespaces, using 0x0B as fallback
-                std::wstring wtext(cpts.begin(), cpts.end());
-                for (size_t i = 0; i < wtext.size(); ++i) {
-                    if (wtext[i] > 0x7F && unicode_cpt_flags_from_cpt(wtext[i]).is_whitespace) {
-                        wtext[i] = 0x0B;
-                    }
-                }
-
-                //printf("text: %s\n", text.c_str());
-                //printf("regex_expr: %s\n", regex_expr.c_str());
-                bpe_offsets = unicode_regex_split_stl(wtext, wregex_expr, bpe_offsets);
-            }
-        } catch (std::regex_error & e) {
-            fprintf(stderr, "Failed to process regex: '%s'\n", regex_expr.c_str());
-            fprintf(stderr, "Regex error: %s\n", e.what());
-            throw std::runtime_error("Failed to process regex");
-        }
-    }
-
-    if (blob_out) {
-        unicode_fill_blob_from_cpt_offsets(
-                text, cpts, cpt_byte_off, bpe_offsets, had_invalid_utf8, byte_encode, *blob_out);
-        return {};
-    }
-
-    std::vector<std::string> bpe_words;
-    bpe_words.reserve(bpe_offsets.size()); // reserve memory for the approximate size
-
-    size_t start = 0;
-    if (!had_invalid_utf8) {
-        // Valid UTF-8: original byte spans match cpt→utf8 rebuild exactly.
-        for (size_t & offset : bpe_offsets) {
-            const size_t b0 = cpt_byte_off[start];
-            const size_t b1 = cpt_byte_off[start + offset];
-            bpe_words.emplace_back(text.data() + b0, b1 - b0);
-            start += offset;
-        }
-    } else {
-        for (size_t & offset : bpe_offsets) {
-            auto & word = bpe_words.emplace_back();
-            word.reserve(offset * 2);
-            for (size_t i = start; i < start + offset; ++i) {
-                unicode_cpt_to_utf8(cpts[i], word);
-            }
-            start += offset;
-        }
-    }
-
-    if (byte_encode) {
-        return unicode_byte_encoding_process(bpe_words);
-    }
-
-    return bpe_words;
+void unicode_pretok_fill_blob_from_cpts(
+        const std::string & text,
+        const std::vector<uint32_t> & cpts,
+        const std::vector<size_t> & cpt_byte_off,
+        const std::vector<size_t> & bpe_offsets,
+        bool had_invalid_utf8,
+        bool byte_encode,
+        unicode_pretok_blob & out) {
+    unicode_fill_blob_from_cpt_offsets(text, cpts, cpt_byte_off, bpe_offsets, had_invalid_utf8, byte_encode, out);
 }

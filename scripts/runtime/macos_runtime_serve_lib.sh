@@ -94,8 +94,15 @@ macos_resolve_llama_cpp_root() {
     echo "${LLAMA_CPP_ROOT}"
     return 0
   fi
-  local pin
-  pin="$(grep '^FETCH_HEAD=' "${_MACOS_RT_ROOT}/Makefile.sync" 2>/dev/null | cut -d= -f2 || echo c84b3020)"
+  # Match Go readVendorLlamaCppPin: LLAMA_CPP_VERSION first, then Makefile.sync FETCH_HEAD.
+  local pin=""
+  if [[ -f "${_MACOS_RT_ROOT}/LLAMA_CPP_VERSION" ]]; then
+    pin="$(tr -d '[:space:]' < "${_MACOS_RT_ROOT}/LLAMA_CPP_VERSION")"
+  fi
+  if [[ -z "${pin}" ]]; then
+    pin="$(grep '^FETCH_HEAD=' "${_MACOS_RT_ROOT}/Makefile.sync" 2>/dev/null | cut -d= -f2 || true)"
+  fi
+  pin="${pin:-c84b3020}"
   local vendor="${_MACOS_RT_ROOT}/vendor/llama-cpp-${pin}"
   if [[ -f "${vendor}/CMakeLists.txt" && -f "${vendor}/build/bin/libllama.dylib" ]]; then
     echo "${vendor}"

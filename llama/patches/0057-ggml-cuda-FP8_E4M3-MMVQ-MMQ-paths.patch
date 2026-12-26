@@ -4,20 +4,33 @@ Date: Sat, 24 Oct 2026 20:34:53 -0700
 Subject: [PATCH] ggml-cuda: FP8_E4M3 MMVQ + MMQ paths
 
 ---
- conversion/base.py.rej                        | 48 ----------
+ conversion/base.py.rej                        | 48 -----------
  ggml/src/ggml-cpu/arch-fallback.h             |  1 +
- ggml/src/ggml-cpu/arch-fallback.h.rej         |  9 --
- ggml/src/ggml-cuda/common.cuh                 | 36 +++++++
- ggml/src/ggml-cuda/dequantize.cuh             | 29 ------
- ggml/src/ggml-cuda/mmq-load-tiles.cuh         | 93 +++++++++++++++++++
+ ggml/src/ggml-cpu/arch-fallback.h.rej         |  9 ---
+ ggml/src/ggml-cuda/common-float.cuh           | 29 +++++++
+ ggml/src/ggml-cuda/dequantize.cuh             | 29 -------
+ ggml/src/ggml-cuda/mmq-config-ampere.cuh      | 16 ++++
+ ggml/src/ggml-cuda/mmq-config-cdna.cuh        |  7 ++
+ ggml/src/ggml-cuda/mmq-config-gcn.cuh         | 20 +++++
+ ggml/src/ggml-cuda/mmq-config-pascal-dp4a.cuh | 11 +++
+ .../src/ggml-cuda/mmq-config-pascal-older.cuh | 11 +++
+ ggml/src/ggml-cuda/mmq-config-rdna2.cuh       | 11 +++
+ ggml/src/ggml-cuda/mmq-config-rdna3-5.cuh     | 12 +++
+ ggml/src/ggml-cuda/mmq-config-rdna3.cuh       | 11 +++
+ ggml/src/ggml-cuda/mmq-config-rdna4.cuh       | 12 +++
+ ggml/src/ggml-cuda/mmq-config-volta.cuh       | 16 ++++
+ ggml/src/ggml-cuda/mmq-config.cuh             |  1 +
+ ggml/src/ggml-cuda/mmq-load-tiles.cuh         | 79 +++++++++++++++++++
  ggml/src/ggml-cuda/mmq.cu                     |  2 +-
  ggml/src/ggml-cuda/mmq.cu.rej                 | 12 +++
- ggml/src/ggml-cuda/mmq.cuh                    |  4 +-
- ggml/src/ggml-cuda/mmq.cuh.rej                | 27 ++++++
- ggml/src/ggml-cuda/mmvq.cu                    |  9 ++
- .../mmq-instance-fp8_e4m3.cu                  |  5 +
- ggml/src/ggml-cuda/vecdotq.cuh                | 24 +++++
- 13 files changed, 211 insertions(+), 88 deletions(-)
+ ggml/src/ggml-cuda/mmq.cuh                    |  1 +
+ ggml/src/ggml-cuda/mmq.cuh.rej                | 27 +++++++
+ ggml/src/ggml-cuda/mmvq.cu                    |  9 +++
+ ggml/src/ggml-cuda/quantize-types.cuh         |  8 ++
+ ggml/src/ggml-cuda/quantize.cu                |  1 +
+ .../mmq-instance-fp8_e4m3.cu                  |  5 ++
+ ggml/src/ggml-cuda/vecdotq.cuh                | 24 ++++++
+ 26 files changed, 325 insertions(+), 87 deletions(-)
  delete mode 100644 conversion/base.py.rej
  delete mode 100644 ggml/src/ggml-cpu/arch-fallback.h.rej
  create mode 100644 ggml/src/ggml-cuda/mmq.cu.rej
@@ -79,11 +92,11 @@ index ebff5c42f..000000000
 -                     assert weight_config.get("strategy") == "group"
 -                     assert weight_config.get("type", "int") == "int"
 diff --git a/ggml/src/ggml-cpu/arch-fallback.h b/ggml/src/ggml-cpu/arch-fallback.h
-index cf8c104d6..f7d459410 100644
+index c38f65381..f4736b3fa 100644
 --- a/ggml/src/ggml-cpu/arch-fallback.h
 +++ b/ggml/src/ggml-cpu/arch-fallback.h
-@@ -224,6 +224,7 @@
- #elif defined(__riscv)
+@@ -235,6 +235,7 @@
+ #define ggml_vec_dot_ptq1_0_q8_0_generic ggml_vec_dot_ptq1_0_q8_0
  // quants.c
  #define ggml_vec_dot_nvfp4_q8_0_generic ggml_vec_dot_nvfp4_q8_0
 +#define ggml_vec_dot_fp8_e4m3_q8_0_generic ggml_vec_dot_fp8_e4m3_q8_0
@@ -105,11 +118,11 @@ index bc98adcc4..000000000
 - // repack.cpp
 - #define ggml_quantize_mat_q8_0_4x4_generic ggml_quantize_mat_q8_0_4x4
 - #define ggml_quantize_mat_q8_K_4x4_generic ggml_quantize_mat_q8_K_4x4
-diff --git a/ggml/src/ggml-cuda/common.cuh b/ggml/src/ggml-cuda/common.cuh
-index 5b09dbc57..7eb77a2bf 100644
---- a/ggml/src/ggml-cuda/common.cuh
-+++ b/ggml/src/ggml-cuda/common.cuh
-@@ -1029,6 +1029,35 @@ static __host__ __device__ __forceinline__ uint8_t ggml_cuda_fp32_to_f8_e4m3(flo
+diff --git a/ggml/src/ggml-cuda/common-float.cuh b/ggml/src/ggml-cuda/common-float.cuh
+index 8d8762c51..d30b857ac 100644
+--- a/ggml/src/ggml-cuda/common-float.cuh
++++ b/ggml/src/ggml-cuda/common-float.cuh
+@@ -139,6 +139,35 @@ static __host__ __device__ __forceinline__ uint8_t ggml_cuda_fp32_to_f8_e4m3(flo
  #endif // defined(FP8_AVAILABLE) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
  }
  
@@ -145,25 +158,11 @@ index 5b09dbc57..7eb77a2bf 100644
  static __device__ __forceinline__ uint8_t ggml_cuda_fp32_to_ue4m3(float x) {
  #if defined(BLACKWELL_MMA_AVAILABLE) // This is used for NVFP4 subblock scale quantizations only
      if (!(x > 0.0f)) {
-@@ -1198,6 +1227,13 @@ struct ggml_cuda_type_traits<GGML_TYPE_Q8_0> {
-     static constexpr int bs = sizeof(block_q8_0);
- };
- 
-+template<>
-+struct ggml_cuda_type_traits<GGML_TYPE_FP8_E4M3> {
-+    static constexpr int qk = QK_FP8_E4M3;
-+    static constexpr int qr = QR_FP8_E4M3;
-+    static constexpr int qi = QI_FP8_E4M3;
-+};
-+
- template<>
- struct ggml_cuda_type_traits<GGML_TYPE_MXFP4> {
-     static constexpr int qk = QK_MXFP4;
 diff --git a/ggml/src/ggml-cuda/dequantize.cuh b/ggml/src/ggml-cuda/dequantize.cuh
-index b5ca25a16..7de655b2c 100644
+index 28e29acf9..7da52decc 100644
 --- a/ggml/src/ggml-cuda/dequantize.cuh
 +++ b/ggml/src/ggml-cuda/dequantize.cuh
-@@ -119,35 +119,6 @@ static __device__ __forceinline__ void dequantize_q8_0(const void * vx, const in
+@@ -167,35 +167,6 @@ static __device__ __forceinline__ void dequantize_q8_0(const void * vx, const in
      v.y *= d;
  }
  
@@ -199,11 +198,260 @@ index b5ca25a16..7de655b2c 100644
  static __device__ __forceinline__ void dequantize_fp8_e4m3(const void * vx, const int64_t ib, const int iqs, float2 & v){
      const block_fp8_e4m3 * x = (const block_fp8_e4m3 *) vx;
  
+diff --git a/ggml/src/ggml-cuda/mmq-config-ampere.cuh b/ggml/src/ggml-cuda/mmq-config-ampere.cuh
+index 580ebcc6e..48f674851 100644
+--- a/ggml/src/ggml-cuda/mmq-config-ampere.cuh
++++ b/ggml/src/ggml-cuda/mmq-config-ampere.cuh
+@@ -151,6 +151,22 @@ static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_conf
+     CASE(GGML_TYPE_Q8_0, 256, 1, 128,  96, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
+     CASE(GGML_TYPE_Q8_0, 256, 1, 128, 112, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
+     CASE(GGML_TYPE_Q8_0, 256, 1, 128, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  24, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  40, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  80, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  96, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128, 112, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
+ 
+ // ---------------------------------------------------------------------------------------------
+ 
+diff --git a/ggml/src/ggml-cuda/mmq-config-cdna.cuh b/ggml/src/ggml-cuda/mmq-config-cdna.cuh
+index bf284684f..29d2eaed5 100644
+--- a/ggml/src/ggml-cuda/mmq-config-cdna.cuh
++++ b/ggml/src/ggml-cuda/mmq-config-cdna.cuh
+@@ -54,6 +54,13 @@ static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_conf
+     CASE(GGML_TYPE_Q8_0, 256, 2,  64,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
+     CASE(GGML_TYPE_Q8_0, 256, 2,  64,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
+     CASE(GGML_TYPE_Q8_0, 256, 2,  64,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2,  64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2,  64,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2,  64,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2,  64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2,  64,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2,  64,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2,  64,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
+ 
+ // ---------------------------------------------------------------------------------------------
+ 
+diff --git a/ggml/src/ggml-cuda/mmq-config-gcn.cuh b/ggml/src/ggml-cuda/mmq-config-gcn.cuh
+index 66868d1c1..7db24d972 100644
+--- a/ggml/src/ggml-cuda/mmq-config-gcn.cuh
++++ b/ggml/src/ggml-cuda/mmq-config-gcn.cuh
+@@ -100,6 +100,26 @@ static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_conf
+     CASE(GGML_TYPE_Q8_0, 512, 2, 128,  96, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
+     CASE(GGML_TYPE_Q8_0, 512, 2, 128, 112, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
+     CASE(GGML_TYPE_Q8_0, 512, 2, 128, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 512, 2, 128,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_FP8_E4M3, 512, 2, 128,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_FP8_E4M3, 512, 2, 128,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 512, 2, 128,  40, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 512, 2, 128,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 512, 2, 128,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_FP8_E4M3, 512, 2,  64,  80, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_FP8_E4M3, 512, 2, 128,  96, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_FP8_E4M3, 512, 2, 128, 112, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_FP8_E4M3, 512, 2, 128, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_FP8_E4M3, 512, 2, 128,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 512, 2, 128,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 512, 2, 128,  24, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 512, 2, 128,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 512, 2, 128,  40, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 512, 2, 128,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 512, 2, 128,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 512, 2, 128,  96, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 512, 2, 128, 112, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 512, 2, 128, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
+ 
+ // ---------------------------------------------------------------------------------------------
+ 
+diff --git a/ggml/src/ggml-cuda/mmq-config-pascal-dp4a.cuh b/ggml/src/ggml-cuda/mmq-config-pascal-dp4a.cuh
+index 24415dd08..bd5a6c303 100644
+--- a/ggml/src/ggml-cuda/mmq-config-pascal-dp4a.cuh
++++ b/ggml/src/ggml-cuda/mmq-config-pascal-dp4a.cuh
+@@ -106,6 +106,17 @@ static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_conf
+     CASE(GGML_TYPE_Q8_0, 256, 2, 64,  40, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+     CASE(GGML_TYPE_Q8_0, 256, 2, 64,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+     CASE(GGML_TYPE_Q8_0, 256, 2, 128,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 64,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 64,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 64,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 64,  24, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 64,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 64,  40, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 64,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+ 
+ // ---------------------------------------------------------------------------------------------
+ 
+diff --git a/ggml/src/ggml-cuda/mmq-config-pascal-older.cuh b/ggml/src/ggml-cuda/mmq-config-pascal-older.cuh
+index b1eea4993..e11792d92 100644
+--- a/ggml/src/ggml-cuda/mmq-config-pascal-older.cuh
++++ b/ggml/src/ggml-cuda/mmq-config-pascal-older.cuh
+@@ -106,6 +106,17 @@ static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_conf
+     CASE(GGML_TYPE_Q8_0, 256, 2, 64,  40, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+     CASE(GGML_TYPE_Q8_0, 256, 2, 64,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+     CASE(GGML_TYPE_Q8_0, 256, 2, 64,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 64,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 64,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 64,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 64,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 64,  24, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 64,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 64,  40, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 64,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 64,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+ 
+ // ---------------------------------------------------------------------------------------------
+ 
+diff --git a/ggml/src/ggml-cuda/mmq-config-rdna2.cuh b/ggml/src/ggml-cuda/mmq-config-rdna2.cuh
+index ddabb032a..bab43f17e 100644
+--- a/ggml/src/ggml-cuda/mmq-config-rdna2.cuh
++++ b/ggml/src/ggml-cuda/mmq-config-rdna2.cuh
+@@ -82,6 +82,17 @@ static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_conf
+     CASE(GGML_TYPE_Q8_0, 256, 2, 128,  40, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+     CASE(GGML_TYPE_Q8_0, 256, 2, 128,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+     CASE(GGML_TYPE_Q8_0, 256, 2, 128,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128,  24, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128,  40, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+ 
+ // ---------------------------------------------------------------------------------------------
+ 
+diff --git a/ggml/src/ggml-cuda/mmq-config-rdna3-5.cuh b/ggml/src/ggml-cuda/mmq-config-rdna3-5.cuh
+index 52728bed8..6bc0f5e9c 100644
+--- a/ggml/src/ggml-cuda/mmq-config-rdna3-5.cuh
++++ b/ggml/src/ggml-cuda/mmq-config-rdna3-5.cuh
+@@ -88,6 +88,18 @@ static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_conf
+     CASE(GGML_TYPE_Q8_0, 256, 2, 128,  96, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+     CASE(GGML_TYPE_Q8_0, 128, 2,  64, 112, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+     CASE(GGML_TYPE_Q8_0, 256, 2, 128, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 2,  64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 2,  64,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 2,  64,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 2,  64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 2,  64,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 2,  64,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 2,  64,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 2,  64,  80, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128,  96, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 2,  64, 112, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+ 
+ // ---------------------------------------------------------------------------------------------
+ 
+diff --git a/ggml/src/ggml-cuda/mmq-config-rdna3.cuh b/ggml/src/ggml-cuda/mmq-config-rdna3.cuh
+index 95d53abcc..b26c52899 100644
+--- a/ggml/src/ggml-cuda/mmq-config-rdna3.cuh
++++ b/ggml/src/ggml-cuda/mmq-config-rdna3.cuh
+@@ -83,6 +83,17 @@ static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_conf
+     CASE(GGML_TYPE_Q8_0, 128, 1,  64,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+     CASE(GGML_TYPE_Q8_0, 128, 1,  64,  96, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+     CASE(GGML_TYPE_Q8_0, 128, 1,  64, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 2,  64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 2,  64,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 2,  64,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128,  96, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 1,  64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 1,  64,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 1,  64,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 1,  64,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 1,  64,  96, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 1,  64, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+ 
+ // ---------------------------------------------------------------------------------------------
+ 
+diff --git a/ggml/src/ggml-cuda/mmq-config-rdna4.cuh b/ggml/src/ggml-cuda/mmq-config-rdna4.cuh
+index b8dd321cd..cd8997259 100644
+--- a/ggml/src/ggml-cuda/mmq-config-rdna4.cuh
++++ b/ggml/src/ggml-cuda/mmq-config-rdna4.cuh
+@@ -88,6 +88,18 @@ static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_conf
+     CASE(GGML_TYPE_Q8_0, 256, 2, 128,  96, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+     CASE(GGML_TYPE_Q8_0, 256, 2, 128, 112, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+     CASE(GGML_TYPE_Q8_0, 256, 2, 128, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 2,  64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 2,  64,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 2,  64,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 2,  64,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 2,  64,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 2,  64,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 128, 2,  64,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128,  80, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128,  96, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128, 112, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 2, 128, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, false);
+ 
+ // ---------------------------------------------------------------------------------------------
+ 
+diff --git a/ggml/src/ggml-cuda/mmq-config-volta.cuh b/ggml/src/ggml-cuda/mmq-config-volta.cuh
+index 6b9269e14..fa981dd9e 100644
+--- a/ggml/src/ggml-cuda/mmq-config-volta.cuh
++++ b/ggml/src/ggml-cuda/mmq-config-volta.cuh
+@@ -151,6 +151,22 @@ static constexpr __host__ __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_conf
+     CASE(GGML_TYPE_Q8_0, 256, 1, 128,  96, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
+     CASE(GGML_TYPE_Q8_0, 256, 1, 128, 112, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
+     CASE(GGML_TYPE_Q8_0, 256, 1, 128, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, true);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,   8, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  16, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  24, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  32, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  40, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  48, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  64, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  80, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128,  96, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128, 112, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
++    CASE(GGML_TYPE_FP8_E4M3, 256, 1, 128, 128, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, true, false);
+ 
+ // ---------------------------------------------------------------------------------------------
+ 
+diff --git a/ggml/src/ggml-cuda/mmq-config.cuh b/ggml/src/ggml-cuda/mmq-config.cuh
+index 4b5de104b..4ababbe84 100644
+--- a/ggml/src/ggml-cuda/mmq-config.cuh
++++ b/ggml/src/ggml-cuda/mmq-config.cuh
+@@ -350,6 +350,7 @@ extern DECL_MMQ_CASE(GGML_TYPE_Q4_1);
+ extern DECL_MMQ_CASE(GGML_TYPE_Q5_0);
+ extern DECL_MMQ_CASE(GGML_TYPE_Q5_1);
+ extern DECL_MMQ_CASE(GGML_TYPE_Q8_0);
++extern DECL_MMQ_CASE(GGML_TYPE_FP8_E4M3);
+ // -----------------------------------------
+ extern DECL_MMQ_CASE(GGML_TYPE_Q2_K);
+ extern DECL_MMQ_CASE(GGML_TYPE_Q3_K);
 diff --git a/ggml/src/ggml-cuda/mmq-load-tiles.cuh b/ggml/src/ggml-cuda/mmq-load-tiles.cuh
-index 9a5a6a405..983be22d7 100644
+index 30f0850b5..f9aaf1e22 100644
 --- a/ggml/src/ggml-cuda/mmq-load-tiles.cuh
 +++ b/ggml/src/ggml-cuda/mmq-load-tiles.cuh
-@@ -564,6 +564,99 @@ template <ggml_type type, int J, bool fallback, bool has_fusion> static __device
+@@ -499,6 +499,85 @@ template <ggml_type type, int J, bool fallback, bool has_fusion> static __device
      }
  }
  
@@ -236,20 +484,16 @@ index 9a5a6a405..983be22d7 100644
 +
 +// Pack FP8 E4M3 blocks into Q8_0-shaped MMQ tiles (same layout as q8_0 load).
 +template <ggml_type type, int J, bool fallback> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_fp8_e4m3(
-+        const char * __restrict__ x, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
-+    constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
-+    constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback) / warp_size;
-+    constexpr int I           = ggml_cuda_mmq_get_I(type, J, fallback);
-+    constexpr int sram_stride = ggml_cuda_mmq_get_sram_stride(type, J, fallback);
++        const char * __restrict__ x, const char * __restrict__ x_gate, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
++    GGML_UNUSED(x_gate);
 +
-+#if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
++    constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
++    constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback, GGML_PREC_Q8) / warp_size;
++    constexpr int I           = ggml_cuda_mmq_get_I(type, J, fallback, GGML_PREC_Q8);
++
++    constexpr int sram_stride = ggml_cuda_mmq_get_sram_stride(type, J, fallback, GGML_PREC_Q8);
 +    int   * x_qs = (int   *)  x_tile;
 +    float * x_df = (float *) (x_tile + 2*MMQ_TILE_NE_K);
-+#else
-+    constexpr tile_x_sizes txs = mmq_get_dp4a_tile_x_sizes(GGML_TYPE_FP8_E4M3, I);
-+    int   * x_qs = (int   *)  x_tile;
-+    float * x_df = (float *) (x_qs + txs.qs);
-+#endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
 +
 +    constexpr int threads_per_row = 32;
 +    constexpr int nrows = warp_size / threads_per_row;
@@ -265,16 +509,10 @@ index 9a5a6a405..983be22d7 100644
 +            i = min(i, i_max);
 +        }
 +
-+        const block_fp8_e4m3 * bxi0 = (const block_fp8_e4m3 *) x + kbx0 + i*stride + kbx;
-+        const block_fp8_e4m3 * bxi1 = bxi0 + MMQ_TILE_NE_K/QI_FP8_E4M3;
++        const block_fp8_e4m3 * bxi = (const block_fp8_e4m3 *) x + kbx0 + i*stride + kbx;
 +
-+#if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
-+        x_qs[i*sram_stride + 0             + txi] = pack_fp8_e4m3_qs_as_q8(bxi0, kqsx);
-+        x_qs[i*sram_stride + MMQ_TILE_NE_K + txi] = pack_fp8_e4m3_qs_as_q8(bxi1, kqsx);
-+#else
-+        x_qs[i*(2*MMQ_TILE_NE_K + 1) + 0             + txi] = pack_fp8_e4m3_qs_as_q8(bxi0, kqsx);
-+        x_qs[i*(2*MMQ_TILE_NE_K + 1) + MMQ_TILE_NE_K + txi] = pack_fp8_e4m3_qs_as_q8(bxi1, kqsx);
-+#endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
++        x_qs[i*sram_stride + 0             + txi] = pack_fp8_e4m3_qs_as_q8(bxi,                                 kqsx);
++        x_qs[i*sram_stride + MMQ_TILE_NE_K + txi] = pack_fp8_e4m3_qs_as_q8(bxi + MMQ_TILE_NE_K/QI_FP8_E4M3, kqsx);
 +    }
 +
 +    constexpr int blocks_per_tile_x_row = 2*MMQ_TILE_NE_K / QI_FP8_E4M3;
@@ -290,13 +528,9 @@ index 9a5a6a405..983be22d7 100644
 +        }
 +
 +        const block_fp8_e4m3 * bxi = (const block_fp8_e4m3 *) x + kbx0 + i*stride + kbxd;
-+        const float d = fp8_e4m3_block_d_as_q8(bxi);
 +
-+#if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
-+        x_df[i*sram_stride                           + kbxd] = d;
-+#else
-+        x_df[i*(2*MMQ_TILE_NE_K/QI_FP8_E4M3) + i/(QI_FP8_E4M3/2) + kbxd] = d;
-+#endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
++        constexpr bool staggered = ggml_cuda_mmq_get_sram_staggered(type, J, fallback, GGML_PREC_Q8);
++        x_df[i*sram_stride + kbxd + (staggered ? (i/8)%4 : 0)] = fp8_e4m3_block_d_as_q8(bxi);
 +    }
 +}
 +
@@ -304,10 +538,10 @@ index 9a5a6a405..983be22d7 100644
  
  template <ggml_type type, int J, bool fallback> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q2_K(
 diff --git a/ggml/src/ggml-cuda/mmq.cu b/ggml/src/ggml-cuda/mmq.cu
-index ecdeb3466..6ae8002e2 100644
+index ee3de2a79..8b30a0e64 100644
 --- a/ggml/src/ggml-cuda/mmq.cu
 +++ b/ggml/src/ggml-cuda/mmq.cu
-@@ -406,7 +406,7 @@ bool ggml_cuda_should_use_mmq(enum ggml_type type, int cc, int64_t ne11, int64_t
+@@ -424,7 +424,7 @@ bool ggml_cuda_should_use_mmq(enum ggml_type type, int cc, int64_t ne11, int64_t
          case GGML_TYPE_Q5_0:
          case GGML_TYPE_Q5_1:
          case GGML_TYPE_Q8_0:
@@ -335,34 +569,17 @@ index 000000000..23bd597b7
 +             mul_mat_q_case<GGML_TYPE_Q2_K>(ctx, args, stream);
 +             break;
 diff --git a/ggml/src/ggml-cuda/mmq.cuh b/ggml/src/ggml-cuda/mmq.cuh
-index 637e91363..217293f23 100644
+index 9ab2cec09..500788322 100644
 --- a/ggml/src/ggml-cuda/mmq.cuh
 +++ b/ggml/src/ggml-cuda/mmq.cuh
-@@ -74,6 +74,7 @@ static mmq_q8_1_ds_layout mmq_get_q8_1_ds_layout(const ggml_type type_x) {
-         case GGML_TYPE_Q5_1:
-             return MMQ_Q8_1_DS_LAYOUT_DS4;
-         case GGML_TYPE_Q8_0:
-+        case GGML_TYPE_FP8_E4M3:
-             return MMQ_Q8_1_DS_LAYOUT_D4;
-         case GGML_TYPE_MXFP4:
-             return MMQ_Q8_1_DS_LAYOUT_D4;
-@@ -405,6 +406,7 @@ static constexpr __host__ __device__ tile_x_sizes mmq_get_dp4a_tile_x_sizes(ggml
-         case GGML_TYPE_Q5_0:    return MMQ_DP4A_TXS_Q8_0;
-         case GGML_TYPE_Q5_1:    return MMQ_DP4A_TXS_Q8_1;
-         case GGML_TYPE_Q8_0:    return MMQ_DP4A_TXS_Q8_0;
-+        case GGML_TYPE_FP8_E4M3: return MMQ_DP4A_TXS_Q8_0;
-         case GGML_TYPE_MXFP4:   return MMQ_DP4A_TXS_Q8_1;
-         case GGML_TYPE_NVFP4:   return MMQ_DP4A_TXS_Q8_0_16;
-         case GGML_TYPE_Q2_K:    return MMQ_DP4A_TXS_Q2_K;
-@@ -1698,7 +1700,7 @@ extern DECL_MMQ_CASE(GGML_TYPE_Q4_1);
- extern DECL_MMQ_CASE(GGML_TYPE_Q5_0);
- extern DECL_MMQ_CASE(GGML_TYPE_Q5_1);
- extern DECL_MMQ_CASE(GGML_TYPE_Q8_0);
--// -----------------------------------------
-+extern DECL_MMQ_CASE(GGML_TYPE_FP8_E4M3);
- extern DECL_MMQ_CASE(GGML_TYPE_Q2_K);
- extern DECL_MMQ_CASE(GGML_TYPE_Q3_K);
- extern DECL_MMQ_CASE(GGML_TYPE_Q4_K);
+@@ -154,6 +154,7 @@ static constexpr __device__ ggml_cuda_mmq_load_tiles_t ggml_cuda_mmq_get_load_ti
+         case GGML_TYPE_Q5_0:    return ggml_cuda_mmq_load_tiles_q5_0<type, J, fallback>;
+         case GGML_TYPE_Q5_1:    return ggml_cuda_mmq_load_tiles_q5_1<type, J, fallback>;
+         case GGML_TYPE_Q8_0:    return ggml_cuda_mmq_load_tiles_q8_0<type, J, fallback, has_fusion>;
++        case GGML_TYPE_FP8_E4M3: return ggml_cuda_mmq_load_tiles_fp8_e4m3<type, J, fallback>;
+         case GGML_TYPE_TQ1_0:   return ggml_cuda_mmq_load_tiles_tq1_0<type, J, fallback>;
+         case GGML_TYPE_TQ2_0:   return ggml_cuda_mmq_load_tiles_tq2_0<type, J, fallback>;
+         case GGML_TYPE_Q2_K:    return ggml_cuda_mmq_load_tiles_q2_K<type, J, fallback>;
 diff --git a/ggml/src/ggml-cuda/mmq.cuh.rej b/ggml/src/ggml-cuda/mmq.cuh.rej
 new file mode 100644
 index 000000000..86a476888
@@ -397,10 +614,10 @@ index 000000000..86a476888
 +         case GGML_TYPE_Q2_K:
 +             return ggml_cuda_mmq_util_funcs(
 diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
-index fad806d76..e71287cd5 100644
+index 1c40c7e36..c3adaddb4 100644
 --- a/ggml/src/ggml-cuda/mmvq.cu
 +++ b/ggml/src/ggml-cuda/mmvq.cu
-@@ -42,6 +42,7 @@ static constexpr __device__ vec_dot_q_cuda_t get_vec_dot_q_cuda(ggml_type type)
+@@ -53,6 +53,7 @@ static constexpr __device__ vec_dot_q_cuda_t get_vec_dot_q_cuda(ggml_type type)
          case GGML_TYPE_Q5_0:    return vec_dot_q5_0_q8_1;
          case GGML_TYPE_Q5_1:    return vec_dot_q5_1_q8_1;
          case GGML_TYPE_Q8_0:    return vec_dot_q8_0_q8_1;
@@ -408,7 +625,7 @@ index fad806d76..e71287cd5 100644
          case GGML_TYPE_MXFP4:   return vec_dot_mxfp4_q8_1;
          case GGML_TYPE_NVFP4:   return vec_dot_nvfp4_q8_1;
          case GGML_TYPE_Q2_K:    return vec_dot_q2_K_q8_1;
-@@ -71,6 +72,7 @@ static constexpr __host__ __device__ int get_vdr_mmvq(ggml_type type) {
+@@ -84,6 +85,7 @@ static constexpr __host__ __device__ int get_vdr_mmvq(ggml_type type) {
          case GGML_TYPE_Q5_0:    return VDR_Q5_0_Q8_1_MMVQ;
          case GGML_TYPE_Q5_1:    return VDR_Q5_1_Q8_1_MMVQ;
          case GGML_TYPE_Q8_0:    return VDR_Q8_0_Q8_1_MMVQ;
@@ -416,7 +633,7 @@ index fad806d76..e71287cd5 100644
          case GGML_TYPE_MXFP4:   return VDR_MXFP4_Q8_1_MMVQ;
          case GGML_TYPE_NVFP4:   return VDR_NVFP4_Q8_1_MMVQ;
          case GGML_TYPE_Q2_K:    return VDR_Q2_K_Q8_1_MMVQ;
-@@ -178,6 +180,7 @@ static constexpr __host__ __device__ int get_mmvq_mmid_max_batch_pascal_older(gg
+@@ -203,6 +205,7 @@ static constexpr __host__ __device__ int get_mmvq_mmid_max_batch_pascal_older(gg
          case GGML_TYPE_Q5_K:    return 5;
          case GGML_TYPE_Q6_K:    return 4;
          case GGML_TYPE_Q8_0:    return 4;
@@ -424,19 +641,50 @@ index fad806d76..e71287cd5 100644
          default:                return MMVQ_MAX_BATCH_SIZE;
      }
  }
-@@ -1435,6 +1438,12 @@ static void mul_mat_vec_q_switch_type(
+@@ -1590,6 +1593,12 @@ static void mul_mat_vec_q_switch_type(
                   nchannels_x, nchannels_y, nchannels_dst, stride_channel_x, stride_channel_y, stride_channel_dst,
                   nsamples_x, nsamples_dst, stride_sample_x, stride_sample_y, stride_sample_dst, ids_stride, stream);
              break;
 +        case GGML_TYPE_FP8_E4M3:
 +            mul_mat_vec_q_switch_ncols_dst<GGML_TYPE_FP8_E4M3>
-+                (vx, vy, ids, fusion, dst, ncols_x, nrows_x, ncols_dst, stride_row_x, stride_col_y, stride_col_dst,
++                (vx, vy, ids, fusion, dst, type_dst, ncols_x, nrows_x, ncols_dst, nrows_dst, stride_row_x, stride_col_y, stride_col_dst,
 +                 nchannels_x, nchannels_y, nchannels_dst, stride_channel_x, stride_channel_y, stride_channel_dst,
 +                 nsamples_x, nsamples_dst, stride_sample_x, stride_sample_y, stride_sample_dst, ids_stride, stream);
 +            break;
          case GGML_TYPE_MXFP4:
              mul_mat_vec_q_switch_ncols_dst<GGML_TYPE_MXFP4>
-                 (vx, vy, ids, fusion, dst, ncols_x, nrows_x, ncols_dst, stride_row_x, stride_col_y, stride_col_dst,
+                 (vx, vy, ids, fusion, dst, type_dst, ncols_x, nrows_x, ncols_dst, nrows_dst, stride_row_x, stride_col_y, stride_col_dst,
+diff --git a/ggml/src/ggml-cuda/quantize-types.cuh b/ggml/src/ggml-cuda/quantize-types.cuh
+index 0af4e52b6..0eed1703d 100644
+--- a/ggml/src/ggml-cuda/quantize-types.cuh
++++ b/ggml/src/ggml-cuda/quantize-types.cuh
+@@ -84,6 +84,14 @@ struct ggml_cuda_type_traits<GGML_TYPE_Q8_0> {
+     static constexpr int bs = sizeof(block_q8_0);
+ };
+ 
++template<>
++struct ggml_cuda_type_traits<GGML_TYPE_FP8_E4M3> {
++    static constexpr int qk = QK_FP8_E4M3;
++    static constexpr int qr = QR_FP8_E4M3;
++    static constexpr int qi = QI_FP8_E4M3;
++    static constexpr int bs = sizeof(block_fp8_e4m3);
++};
++
+ template<>
+ struct ggml_cuda_type_traits<GGML_TYPE_MXFP4> {
+     static constexpr int qk = QK_MXFP4;
+diff --git a/ggml/src/ggml-cuda/quantize.cu b/ggml/src/ggml-cuda/quantize.cu
+index ab8368781..25d454264 100644
+--- a/ggml/src/ggml-cuda/quantize.cu
++++ b/ggml/src/ggml-cuda/quantize.cu
+@@ -28,6 +28,7 @@ static mmq_q8_1_ds_layout mmq_get_q8_1_ds_layout(const ggml_type type_x) {
+         case GGML_TYPE_Q5_1:
+             return MMQ_Q8_1_DS_LAYOUT_DS4;
+         case GGML_TYPE_Q8_0:
++        case GGML_TYPE_FP8_E4M3:
+             return MMQ_Q8_1_DS_LAYOUT_D4;
+         case GGML_TYPE_MXFP4:
+             return MMQ_Q8_1_DS_LAYOUT_D4;
 diff --git a/ggml/src/ggml-cuda/template-instances/mmq-instance-fp8_e4m3.cu b/ggml/src/ggml-cuda/template-instances/mmq-instance-fp8_e4m3.cu
 new file mode 100644
 index 000000000..de604604a
@@ -449,10 +697,10 @@ index 000000000..de604604a
 +
 +DECL_MMQ_CASE(GGML_TYPE_FP8_E4M3);
 diff --git a/ggml/src/ggml-cuda/vecdotq.cuh b/ggml/src/ggml-cuda/vecdotq.cuh
-index d5ff93b91..8dc83efd9 100644
+index d676288e2..df30431d4 100644
 --- a/ggml/src/ggml-cuda/vecdotq.cuh
 +++ b/ggml/src/ggml-cuda/vecdotq.cuh
-@@ -891,6 +891,30 @@ static __device__ __forceinline__ float vec_dot_q8_0_q8_1(
+@@ -744,6 +744,30 @@ static __device__ __forceinline__ float vec_dot_q8_0_q8_1(
      return vec_dot_q8_0_q8_1_impl<float, VDR_Q8_0_Q8_1_MMVQ>(v, u, bq8_0->d, __low2half(bq8_1->ds));
  }
  

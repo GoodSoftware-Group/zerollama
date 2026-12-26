@@ -4,24 +4,17 @@ Date: Sat, 24 Oct 2026 20:34:48 -0700
 Subject: [PATCH] ollama: wire fused QJL-K attention + CUDA SET_ROWS for
 
 ---
- common/fit.cpp                  |  8 +++----
+ common/fit.cpp                  |  4 ++--
  ggml/src/ggml-cuda/ggml-cuda.cu |  1 +
  ggml/src/ggml-cuda/set-rows.cu  | 33 ++++++++++++++++++++++++++++
  src/llama-graph.cpp             | 38 +++++++++++++++++++++++++++++++++
- 4 files changed, 76 insertions(+), 4 deletions(-)
+ 4 files changed, 74 insertions(+), 2 deletions(-)
 
 diff --git a/common/fit.cpp b/common/fit.cpp
-index 978d2f3f4..3ca4186a9 100644
+index b780f2605..1bfc2957d 100644
 --- a/common/fit.cpp
 +++ b/common/fit.cpp
-@@ -856,12 +856,12 @@ static void common_params_fit_impl(
-             mparams_test.tensor_buft_overrides = tensor_buft_overrides;
-         }
- 
--        const dmds_t dmds_equal = common_get_device_memory_data(
--            path_model, &mparams_test, cparams, devs, hp_ngl, hp_nct, hp_nex, hp_nswa, log_level);
-+        const dmds_t dmds_equal = common_get_device_memory_data_impl(
-+            paths_model, &mparams_test, cparams, devs, hp_ngl, hp_nsk, hp_nct, hp_nex, hp_nswa, log_level);
+@@ -901,7 +901,7 @@ static void common_params_fit_impl(
  
          bool equal_fits = true;
          for (size_t id = 0; id < nd; ++id) {
@@ -30,7 +23,7 @@ index 978d2f3f4..3ca4186a9 100644
                  equal_fits = false;
                  break;
              }
-@@ -877,7 +877,7 @@ static void common_params_fit_impl(
+@@ -917,7 +917,7 @@ static void common_params_fit_impl(
  
          LOG_INF("%s: %s\n", __func__, reason);
          for (size_t id = 0; id < nd; ++id) {
@@ -40,22 +33,22 @@ index 978d2f3f4..3ca4186a9 100644
                  __func__, dev_names[id].c_str(), ngl_equal[id].n_layer, used/MiB,
                  (dmds_equal[id].free - used)/MiB);
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 759417711..365e3c110 100644
+index dc4e0c91b..b611fe92e 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -29,6 +29,7 @@
+@@ -30,6 +30,7 @@
+ #include "ggml-cuda/diag.cuh"
  #include "ggml-cuda/fattn.cuh"
- #include "ggml-cuda/fp8.cuh"
  #include "ggml-cuda/fusion.cuh"
 +#include "ggml-cuda/fused-attn.cuh"
  #include "ggml-cuda/fwht.cuh"
  #include "ggml-cuda/getrows.cuh"
  #include "ggml-cuda/im2col.cuh"
 diff --git a/ggml/src/ggml-cuda/set-rows.cu b/ggml/src/ggml-cuda/set-rows.cu
-index e4fb51619..9fd729dce 100644
+index cc8ddf4ac..a92be4ccc 100644
 --- a/ggml/src/ggml-cuda/set-rows.cu
 +++ b/ggml/src/ggml-cuda/set-rows.cu
-@@ -1,6 +1,15 @@
+@@ -4,6 +4,15 @@
  #include "set-rows.cuh"
  #include "cpy-utils.cuh"
  
@@ -71,7 +64,7 @@ index e4fb51619..9fd729dce 100644
  typedef void (*set_rows_kernel_t)(const char * src, char * dst);
  
  // Generic quantized set_rows kernel template
-@@ -337,6 +346,30 @@ static void set_rows_cuda(ggml_backend_cuda_context & ctx, const ggml_tensor * s
+@@ -340,6 +349,30 @@ static void set_rows_cuda(ggml_backend_cuda_context & ctx, const ggml_tensor * s
              nb1, nb2, nb3,
              stream
          );
@@ -103,10 +96,10 @@ index e4fb51619..9fd729dce 100644
          GGML_ABORT("unsupported type %s", ggml_type_name(dst->type));
      }
 diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
-index 31200d0d1..95af12d3d 100644
+index 21967fd74..7490c9815 100644
 --- a/src/llama-graph.cpp
 +++ b/src/llama-graph.cpp
-@@ -3204,6 +3204,43 @@ ggml_tensor * llm_graph_context::build_attn_mha(
+@@ -3400,6 +3400,43 @@ ggml_tensor * llm_graph_context::build_attn_mha(
              v = ggml_transpose(ctx0, v);
          }
  
@@ -150,11 +143,11 @@ index 31200d0d1..95af12d3d 100644
          // this can happen when KV cache is not used (e.g. an embedding model with non-causal attn)
          if (k->type == GGML_TYPE_F32) {
              k = ggml_cast(ctx0, k, GGML_TYPE_F16);
-@@ -3258,6 +3295,7 @@ ggml_tensor * llm_graph_context::build_attn_mha(
+@@ -3445,6 +3482,7 @@ ggml_tensor * llm_graph_context::build_attn_mha(
          if (v_scale) {
              cur = ggml_mul(ctx0, cur, v_scale);
          }
 +        } // end else (non-fused eliza path)
      } else {
-         if (bias_table) {
-             kq_mask = dense_bias_mask();
+         // add the bias to the mask
+         if (bias) {

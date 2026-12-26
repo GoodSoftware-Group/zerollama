@@ -170,6 +170,43 @@ func (s *Server) decisionsSystemOneScore(ctx context.Context, m *Model, name str
 	}
 	defer releaseQoS()
 
+	// Tip clef2 exposes high-level POST /v1/systemone (state+questions). Prefer that
+	// over the compile→/embedding score_fields path, which tip rejects with
+	// "did not score the complete request" for joint-head clef models.
+	if encoding == "clef" {
+		if c, ok := r.(llm.SystemOneClient); ok {
+			raw, err := json.Marshal(dreq)
+			if err != nil {
+				return api.DecisionsResponse{}, decisionsErr(http.StatusBadRequest, err)
+			}
+			var apiReq api.DecisionsRequest
+			if err := json.Unmarshal(raw, &apiReq); err != nil {
+				return api.DecisionsResponse{}, decisionsErr(http.StatusBadRequest, err)
+			}
+			if strings.TrimSpace(apiReq.Model) == "" {
+				apiReq.Model = name
+			}
+			llmReq, err := apiDecisionsToLLM(apiReq)
+			if err != nil {
+				return api.DecisionsResponse{}, decisionsErr(http.StatusBadRequest, err)
+			}
+			resp, err := c.SystemOneDecisions(ctx, llmReq)
+			if err != nil {
+				return api.DecisionsResponse{}, decisionsStatusErr(http.StatusInternalServerError, err)
+			}
+			out := api.DecisionsResponse{
+				Model:   name,
+				Answers: resp.Answers,
+			}
+			if resp.Model != "" {
+				out.Model = resp.Model
+			}
+			out.Usage.InputTokens = resp.Usage.InputTokens
+			out.Usage.OutputTokens = resp.Usage.OutputTokens
+			return out, nil
+		}
+	}
+
 	scorer, ok := r.(llm.Scorer)
 	if !ok {
 		return api.DecisionsResponse{}, decisionsErr(http.StatusBadRequest, fmt.Errorf("model %q does not support System One scoring; use a decision-capable runner (tev1/clef/nimble) or Laya GGUF", dreq.Model))

@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: zerollama <zerollama@local>
+Date: Sat, 24 Oct 2026 20:48:56 -0700
+Subject: [PATCH] fix: pad remaining ubatch inits with MultiDecode null fields
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+dsv4 and batch_ext init paths still jumped decision_order → data.
+---
+ src/llama-batch.cpp         | 3 +++
+ src/llama-kv-cache-dsv4.cpp | 3 +++
+ 2 files changed, 6 insertions(+)
+
+diff --git a/src/llama-batch.cpp b/src/llama-batch.cpp
+index 091457d36..e03e5a158 100644
+--- a/src/llama-batch.cpp
++++ b/src/llama-batch.cpp
+@@ -484,6 +484,9 @@ bool llama_batch_allocr::init(
+             /*.span         =*/ span.empty() ? nullptr : span.data(),
+             /*.span_type    =*/ span_type.empty() ? nullptr : span_type.data(),
+             /*.attn_scope   =*/ attn_scope.empty() ? nullptr : attn_scope.data(),
++            /*.parent       =*/ nullptr,
++            /*.node_id      =*/ nullptr,
++            /*.parent_node_id=*/ nullptr,
+             /*.data         =*/ {},
+         };
+ 
+diff --git a/src/llama-kv-cache-dsv4.cpp b/src/llama-kv-cache-dsv4.cpp
+index 466afa65b..e7ade89a0 100644
+--- a/src/llama-kv-cache-dsv4.cpp
++++ b/src/llama-kv-cache-dsv4.cpp
+@@ -171,6 +171,9 @@ static llama_ubatch dsv4_build_raw_write_ubatch(const llama_ubatch & ubatch) {
+         /*.span         =*/ nullptr,
+         /*.span_type    =*/ nullptr,
+         /*.attn_scope   =*/ nullptr,
++        /*.parent       =*/ nullptr,
++        /*.node_id      =*/ nullptr,
++        /*.parent_node_id=*/ nullptr,
+         /*.data         =*/ data,
+     };
+ 

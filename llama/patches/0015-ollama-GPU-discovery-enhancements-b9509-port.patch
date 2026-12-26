@@ -18,7 +18,7 @@ Subject: [PATCH] ollama: GPU discovery enhancements (b9509 port)
  create mode 100644 ggml/src/mem_nvml.cpp
 
 diff --git a/ggml/include/ggml-backend.h b/ggml/include/ggml-backend.h
-index a9462e884..efebe353e 100644
+index ecf90dbc2..15784b8d7 100644
 --- a/ggml/include/ggml-backend.h
 +++ b/ggml/include/ggml-backend.h
 @@ -183,6 +183,13 @@ extern "C" {
@@ -36,7 +36,7 @@ index a9462e884..efebe353e 100644
  
      GGML_API const char *                  ggml_backend_dev_name(ggml_backend_dev_t device);
 diff --git a/ggml/src/CMakeLists.txt b/ggml/src/CMakeLists.txt
-index 74ddb51ca..e3d37615e 100644
+index 20de5a864..332c9a983 100644
 --- a/ggml/src/CMakeLists.txt
 +++ b/ggml/src/CMakeLists.txt
 @@ -200,6 +200,8 @@ add_library(ggml-base
@@ -49,10 +49,10 @@ index 74ddb51ca..e3d37615e 100644
  
  set_target_properties(ggml-base PROPERTIES
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index 16a499f9e..759417711 100644
+index 4583d23a5..dc4e0c91b 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -258,6 +258,50 @@ static int ggml_cuda_parse_id(const char * devName) {
+@@ -281,6 +281,50 @@ static int ggml_cuda_parse_id(const char * devName) {
  }
  #endif // defined(GGML_USE_HIP)
  
@@ -103,7 +103,7 @@ index 16a499f9e..759417711 100644
  static ggml_cuda_device_info ggml_cuda_init() {
      ggml_cuda_device_info info = {};
  
-@@ -3971,7 +4015,16 @@ struct ggml_backend_cuda_device_context {
+@@ -3420,7 +3464,16 @@ struct ggml_backend_cuda_device_context {
      std::string name;
      std::string description;
      std::string pci_bus_id;
@@ -120,7 +120,7 @@ index 16a499f9e..759417711 100644
  };
  
  static const char * ggml_backend_cuda_device_get_name(ggml_backend_dev_t dev) {
-@@ -4062,14 +4115,43 @@ static bool ggml_backend_cuda_get_available_uma_memory(long * available_memory_k
+@@ -3511,14 +3564,43 @@ static bool ggml_backend_cuda_get_available_uma_memory(long * available_memory_k
  
  static void ggml_backend_cuda_device_get_memory(ggml_backend_dev_t dev, size_t * free, size_t * total) {
      ggml_backend_cuda_device_context * ctx = (ggml_backend_cuda_device_context *)dev->context;
@@ -171,7 +171,7 @@ index 16a499f9e..759417711 100644
      }
  
  // ref: https://github.com/ggml-org/llama.cpp/pull/17368
-@@ -4094,6 +4176,7 @@ static void ggml_backend_cuda_device_get_memory(ggml_backend_dev_t dev, size_t *
+@@ -3543,6 +3625,7 @@ static void ggml_backend_cuda_device_get_memory(ggml_backend_dev_t dev, size_t *
      }
  #endif // defined(__linux__) && !defined(GGML_USE_HIP)
  
@@ -179,7 +179,7 @@ index 16a499f9e..759417711 100644
      // virtual devices sharing one physical GPU share its memory pool; split it between them
      const int share_count = ggml_cuda_physical_device_share_count(ctx->device);
      *free  /= share_count;
-@@ -4883,7 +4966,11 @@ ggml_backend_reg_t ggml_backend_cuda_reg() {
+@@ -4375,7 +4458,11 @@ ggml_backend_reg_t ggml_backend_cuda_reg() {
                  ggml_backend_cuda_device_context * dev_ctx = new ggml_backend_cuda_device_context;
                  dev_ctx->device = i;
                  dev_ctx->name = GGML_CUDA_NAME + std::to_string(i);
@@ -192,7 +192,7 @@ index 16a499f9e..759417711 100644
  
                  char pci_bus_id[32] = {};
                  CUDA_CHECK(cudaDeviceGetPCIBusId(pci_bus_id, sizeof(pci_bus_id), physical_id));
-@@ -4895,6 +4982,15 @@ ggml_backend_reg_t ggml_backend_cuda_reg() {
+@@ -4387,6 +4474,15 @@ ggml_backend_reg_t ggml_backend_cuda_reg() {
                  for (char & c : dev_ctx->pci_bus_id) {
                      c = std::tolower(c);
                  }
@@ -245,12 +245,12 @@ index 000000000..5ac6bc18e
 +             const ggml_cuda_device_info & info = ggml_cuda_info();
 +             const bool virtual_devices = info.device_count > info.physical_device_count;
 diff --git a/ggml/src/ggml-impl.h b/ggml/src/ggml-impl.h
-index 0499b7660..c86d71ebe 100644
+index 9a04f64b1..27c12059c 100644
 --- a/ggml/src/ggml-impl.h
 +++ b/ggml/src/ggml-impl.h
-@@ -832,6 +832,14 @@ static inline bool ggml_can_fuse_subgraph(const struct ggml_cgraph * cgraph,
-     return ggml_can_fuse_subgraph_ext(cgraph, idxs, count, ops, outputs, num_outputs);
- }
+@@ -861,6 +861,14 @@ struct ggml_gallocr;
+ // true if another allocator uses the compute buffers of galloc, see ggml_gallocr_new_child
+ bool ggml_gallocr_buf_pool_shared(struct ggml_gallocr * galloc);
  
 +// Management libraries for fetching more accurate free VRAM data (Ollama)
 +GGML_API int ggml_nvml_init();

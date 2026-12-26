@@ -38,6 +38,10 @@
 #include "ggml-metal.h"
 #endif
 
+#ifdef GGML_USE_HRX
+#include "ggml-hrx.h"
+#endif // GGML_USE_HRX
+
 #ifdef GGML_USE_SYCL
 #include "ggml-sycl.h"
 #endif
@@ -129,6 +133,9 @@ struct ggml_backend_registry {
             GGML_LOG_DEBUG("Metal backend disabled by GGML_DISABLE_METAL environment variable\n");
         }
 #endif
+#ifdef GGML_USE_HRX
+        register_backend(ggml_backend_hrx_reg());
+#endif // GGML_USE_HRX
 #ifdef GGML_USE_SYCL
         register_backend(ggml_backend_sycl_reg());
 #endif
@@ -587,6 +594,7 @@ void ggml_backend_load_all_from_path(const char * dir_path) {
     ggml_backend_load_best("cann",     silent, dir_path);
     ggml_backend_load_best("cuda",     silent, dir_path);
     ggml_backend_load_best("hip",      silent, dir_path);
+    ggml_backend_load_best("hrx",      silent, dir_path);
     ggml_backend_load_best("metal",    silent, dir_path);
     ggml_backend_load_best("rpc",      silent, dir_path);
     ggml_backend_load_best("sycl",     silent, dir_path);

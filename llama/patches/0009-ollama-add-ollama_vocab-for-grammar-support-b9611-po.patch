@@ -12,10 +12,10 @@ full llama_model. Clone clears o_vocab to avoid double-free.
  3 files changed, 60 insertions(+), 12 deletions(-)
 
 diff --git a/src/llama-grammar.cpp b/src/llama-grammar.cpp
-index 21a018c8c..e49f674fa 100644
+index feda32622..6d7304c27 100644
 --- a/src/llama-grammar.cpp
 +++ b/src/llama-grammar.cpp
-@@ -1453,6 +1453,7 @@ llama_grammar_candidates llama_grammar_reject_candidates_for_stack(
+@@ -1460,6 +1460,7 @@ llama_grammar_candidates llama_grammar_reject_candidates_for_stack(
  
  struct llama_grammar * llama_grammar_init_impl(
          const struct llama_vocab * vocab,
@@ -23,7 +23,7 @@ index 21a018c8c..e49f674fa 100644
          const llama_grammar_element ** rules,
          size_t n_rules,
          size_t start_rule_index) {
-@@ -1531,6 +1532,7 @@ struct llama_grammar * llama_grammar_init_impl(
+@@ -1538,6 +1539,7 @@ struct llama_grammar * llama_grammar_init_impl(
      // then the pointers would be invalidated when the local vec_rules goes out of scope.
      return new llama_grammar {
          vocab,
@@ -31,7 +31,7 @@ index 21a018c8c..e49f674fa 100644
          std::make_shared<const llama_grammar_rules>(std::move(vec_rules)),
          std::move(stacks),
          /* .partial_utf8 = */             {},
-@@ -1546,6 +1548,7 @@ struct llama_grammar * llama_grammar_init_impl(
+@@ -1553,6 +1555,7 @@ struct llama_grammar * llama_grammar_init_impl(
  
  struct llama_grammar * llama_grammar_init_impl(
          const struct llama_vocab * vocab,
@@ -39,7 +39,7 @@ index 21a018c8c..e49f674fa 100644
                        const char * grammar_str,
                        const char * grammar_root,
                                bool lazy,
-@@ -1649,6 +1652,7 @@ struct llama_grammar * llama_grammar_init_impl(
+@@ -1656,6 +1659,7 @@ struct llama_grammar * llama_grammar_init_impl(
      // then the pointers would be invalidated when the local vec_rules goes out of scope.
      return new llama_grammar {
          vocab,
@@ -47,7 +47,7 @@ index 21a018c8c..e49f674fa 100644
          std::make_shared<const llama_grammar_rules>(std::move(vec_rules)),
          std::move(stacks),
          /* .partial_utf8 = */             {},
-@@ -1671,12 +1675,14 @@ void llama_grammar_free_impl(struct llama_grammar * grammar) {
+@@ -1678,12 +1682,14 @@ void llama_grammar_free_impl(struct llama_grammar * grammar) {
  }
  
  struct llama_grammar * llama_grammar_clone_impl(const struct llama_grammar & grammar) {
@@ -65,7 +65,7 @@ index 21a018c8c..e49f674fa 100644
      if (grammar.awaiting_trigger) {
          return;
      }
-@@ -1697,9 +1703,13 @@ void llama_grammar_apply_impl(const struct llama_grammar & grammar, llama_token_
+@@ -1704,9 +1710,13 @@ void llama_grammar_apply_impl(const struct llama_grammar & grammar, llama_token_
  
      for (size_t i = 0; i < cur_p->size; ++i) {
          const llama_token id      = cur_p->data[i].id;
@@ -81,7 +81,7 @@ index 21a018c8c..e49f674fa 100644
              if (!allow_eog) {
                  cur_p->data[i].logit = -INFINITY;
              }
-@@ -1719,9 +1729,9 @@ void llama_grammar_apply_impl(const struct llama_grammar & grammar, llama_token_
+@@ -1726,9 +1736,9 @@ void llama_grammar_apply_impl(const struct llama_grammar & grammar, llama_token_
  }
  
  void llama_grammar_accept_impl(struct llama_grammar & grammar, llama_token token) {
@@ -94,7 +94,7 @@ index 21a018c8c..e49f674fa 100644
  
      if (grammar.awaiting_trigger) {
          if (std::find(grammar.trigger_tokens.begin(), grammar.trigger_tokens.end(), token) != grammar.trigger_tokens.end()) {
-@@ -1765,13 +1775,14 @@ void llama_grammar_accept_impl(struct llama_grammar & grammar, llama_token token
+@@ -1772,13 +1782,14 @@ void llama_grammar_accept_impl(struct llama_grammar & grammar, llama_token token
          }
      }
  
@@ -111,7 +111,7 @@ index 21a018c8c..e49f674fa 100644
      }
  
      llama_grammar_accept_token(grammar, token, piece);
-@@ -1855,3 +1866,27 @@ void llama_grammar_accept_token(struct llama_grammar & grammar, llama_token toke
+@@ -1862,3 +1873,27 @@ void llama_grammar_accept_token(struct llama_grammar & grammar, llama_token toke
      }
  }
  

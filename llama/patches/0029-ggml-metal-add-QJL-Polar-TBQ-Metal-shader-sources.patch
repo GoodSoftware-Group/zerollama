@@ -42,7 +42,7 @@ Subject: [PATCH] ggml-metal: add QJL/Polar/TBQ Metal shader sources
  create mode 100644 ggml/src/ggml-metal/eliza-shipped/turbo4.metal
 
 diff --git a/ggml/src/ggml-metal/CMakeLists.txt b/ggml/src/ggml-metal/CMakeLists.txt
-index 0ecc07c45..ff69e1a25 100644
+index f64b4f23b..90d6ad7c4 100644
 --- a/ggml/src/ggml-metal/CMakeLists.txt
 +++ b/ggml/src/ggml-metal/CMakeLists.txt
 @@ -220,6 +220,31 @@ else()

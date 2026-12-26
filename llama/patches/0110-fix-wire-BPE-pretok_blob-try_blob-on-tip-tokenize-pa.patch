@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: zerollama <zerollama@local>
+Date: Sat, 24 Oct 2026 20:38:53 -0700
+Subject: [PATCH] fix: wire BPE pretok_blob try_blob on tip tokenize path
+
+Move mistaken SPM decls and call unicode_regex_split_try_blob for the
+common BPE path while keeping Nemotron/Soprano normalize branches.
+---
+ src/llama-vocab.cpp | 14 ++++++++++----
+ 1 file changed, 10 insertions(+), 4 deletions(-)
+
+diff --git a/src/llama-vocab.cpp b/src/llama-vocab.cpp
+index 4a7cd9a2d..c537880c9 100644
+--- a/src/llama-vocab.cpp
++++ b/src/llama-vocab.cpp
+@@ -164,8 +164,6 @@ struct llm_tokenizer_spm_session {
+     llm_tokenizer_spm_session(const llama_vocab & vocab) : vocab(vocab) {}
+ 
+     void tokenize(const std::string & text, std::vector<llama_token> & output) {
+-        unicode_pretok_blob pretok_blob;
+-        bool use_blob = false;
+         // split string into utf8 chars
+         int index = 0;
+         size_t offs = 0;
+@@ -1317,6 +1315,9 @@ struct llm_tokenizer_bpe_session {
+     }
+ 
+     virtual void tokenize(const std::string & text, std::vector<llama_token> & output) {
++        int final_prev_index = -1;
++        unicode_pretok_blob pretok_blob;
++        bool use_blob = false;
+         auto tok_pre = vocab.get_pre_type();
+ 
+         std::vector<std::string> word_collection;
+@@ -1351,10 +1352,15 @@ struct llm_tokenizer_bpe_session {
+             }
+             word_collection = llama_vocab_regex_split(normalized_text, tokenizer.pre.regexes, tokenizer.pre.byte_encode);
+         } else {
+-            word_collection = llama_vocab_regex_split(text, tokenizer.pre.regexes, tokenizer.pre.byte_encode);
++            // the metaspace pass below rewrites the words, it needs them as strings
++            if (vocab.get_metaspace_prepend_scheme() != LLAMA_METASPACE_PREPEND_SCHEME_ALWAYS) {
++                use_blob = llama_vocab_regex_split_blob(text, tokenizer.pre.regexes, tokenizer.pre.byte_encode, pretok_blob);
++            }
++            if (!use_blob) {
++                word_collection = llama_vocab_regex_split(text, tokenizer.pre.regexes, tokenizer.pre.byte_encode);
++            }
+         }
+ 
+-        int final_prev_index = -1;
+ 
+         symbols_final.clear();
+ 

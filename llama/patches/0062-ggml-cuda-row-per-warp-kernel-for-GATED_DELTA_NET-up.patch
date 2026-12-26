@@ -4,16 +4,16 @@ Date: Sat, 24 Oct 2026 20:34:55 -0700
 Subject: [PATCH] ggml-cuda: row-per-warp kernel for GATED_DELTA_NET (upstream
 
 ---
- ggml/src/ggml-cuda/gated_delta_net.cu     |  12 +-
+ ggml/src/ggml-cuda/gated_delta_net.cu     |   8 +-
  ggml/src/ggml-cuda/gated_delta_net.cu.rej | 457 ++++++++++++++++++++++
- 2 files changed, 465 insertions(+), 4 deletions(-)
+ 2 files changed, 461 insertions(+), 4 deletions(-)
  create mode 100644 ggml/src/ggml-cuda/gated_delta_net.cu.rej
 
 diff --git a/ggml/src/ggml-cuda/gated_delta_net.cu b/ggml/src/ggml-cuda/gated_delta_net.cu
-index c38684e8f..fcfface56 100644
+index 380f9a803..ab2b10a45 100644
 --- a/ggml/src/ggml-cuda/gated_delta_net.cu
 +++ b/ggml/src/ggml-cuda/gated_delta_net.cu
-@@ -382,12 +382,12 @@ static void ggml_cuda_op_gated_delta_net_impl(
+@@ -466,12 +466,12 @@ static void ggml_cuda_op_gated_delta_net_t(
      ggml_tensor * src_state = dst->src[5];
  
      GGML_TENSOR_LOCALS(int64_t, neq, src_q, ne);
@@ -30,17 +30,6 @@ index c38684e8f..fcfface56 100644
  
      const int64_t S_v      = nev0;
      const int64_t H        = nev1;
-@@ -421,6 +421,10 @@ static void ggml_cuda_op_gated_delta_net_impl(
-     GGML_ASSERT(ggml_is_contiguous(src_beta));
-     GGML_ASSERT(ggml_is_contiguous(src_state));
- 
-+    GGML_ASSERT(nbq1 % 16 == 0);
-+    GGML_ASSERT(nbq2 % 16 == 0);
-+    GGML_ASSERT(nbq3 % 16 == 0);
-+
-     // strides in floats (beta strides used for both g and beta offset computation)
-     const int64_t sq1 = nbq1 / sizeof(float);
-     const int64_t sq2 = nbq2 / sizeof(float);
 diff --git a/ggml/src/ggml-cuda/gated_delta_net.cu.rej b/ggml/src/ggml-cuda/gated_delta_net.cu.rej
 new file mode 100644
 index 000000000..bca10222e

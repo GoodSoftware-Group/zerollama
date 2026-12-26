@@ -8,15 +8,14 @@ Subject: [PATCH] convert: native FP8 pack for 128x128 weight_scale_inv
  convert_hf_to_gguf.py          |  3 +-
  ggml/src/ggml-cuda/mmq.cu      |  3 ++
  ggml/src/ggml-cuda/mmq.cu.rej  | 12 -----
- ggml/src/ggml-cuda/mmq.cuh     | 12 +++++
  ggml/src/ggml-cuda/mmq.cuh.rej | 27 -----------
  gguf-py/gguf/quants.py         | 84 ++++++++++++++++++++++++++++------
- 7 files changed, 114 insertions(+), 59 deletions(-)
+ 6 files changed, 102 insertions(+), 59 deletions(-)
  delete mode 100644 ggml/src/ggml-cuda/mmq.cu.rej
  delete mode 100644 ggml/src/ggml-cuda/mmq.cuh.rej
 
 diff --git a/conversion/base.py b/conversion/base.py
-index f8bf80cc4..27d8de590 100644
+index 25cd9f0a6..8757af60d 100644
 --- a/conversion/base.py
 +++ b/conversion/base.py
 @@ -193,6 +193,7 @@ class ModelBase:
@@ -27,7 +26,7 @@ index f8bf80cc4..27d8de590 100644
          if self._fp8_native and self._fp8_as_q8:
              logger.warning("--fp8-native overrides --fp8-as-q8")
              self._fp8_as_q8 = False
-@@ -560,17 +561,28 @@ class ModelBase:
+@@ -562,17 +563,28 @@ class ModelBase:
                              is_fp8_e4m3 = w().dtype == torch.float8_e4m3fn
                          except Exception:
                              is_fp8_e4m3 = False
@@ -59,7 +58,7 @@ index f8bf80cc4..27d8de590 100644
                                  )
                              self.model_tensors[weight_name] = lambda w=w, s=s, bs=block_size: dequant_simple(w(), s(), bs)
                              tensors_to_remove.append(name)
-@@ -1299,6 +1311,18 @@ class ModelBase:
+@@ -1308,6 +1320,18 @@ class ModelBase:
          scale_t = LazyTorchTensor.to_eager(self._fp8_native_scales[name]())
          scale = scale_t.detach().float().cpu().numpy()
          qs = data_torch.view(torch.uint8).cpu().numpy()
@@ -78,7 +77,7 @@ index f8bf80cc4..27d8de590 100644
          # Per-row scale: (out_features,) or (out_features, 1); else scalar / broadcast.
          if scale.ndim >= 1 and scale.size == qs.shape[0]:
              scale_arg = scale.reshape(qs.shape[0])
-@@ -1307,7 +1331,7 @@ class ModelBase:
+@@ -1316,7 +1340,7 @@ class ModelBase:
          else:
              raise ValueError(
                  f"{name}: unsupported FP8 scale shape {scale.shape} for --fp8-native "
@@ -88,7 +87,7 @@ index f8bf80cc4..27d8de590 100644
          return gguf.quants.FP8_E4M3.pack_e4m3_with_scale(qs, scale_arg)
  
 diff --git a/convert_hf_to_gguf.py b/convert_hf_to_gguf.py
-index e82488cd5..83dbd0445 100755
+index 0b91e9e77..ec3204743 100755
 --- a/convert_hf_to_gguf.py
 +++ b/convert_hf_to_gguf.py
 @@ -168,7 +168,8 @@ def parse_args() -> argparse.Namespace:
@@ -102,19 +101,19 @@ index e82488cd5..83dbd0445 100755
  
      parser.add_argument(
 diff --git a/ggml/src/ggml-cuda/mmq.cu b/ggml/src/ggml-cuda/mmq.cu
-index 6ae8002e2..fbce3f8ea 100644
+index 8b30a0e64..7cf2a77cb 100644
 --- a/ggml/src/ggml-cuda/mmq.cu
 +++ b/ggml/src/ggml-cuda/mmq.cu
-@@ -28,6 +28,9 @@ static void ggml_cuda_mul_mat_q_switch_type(ggml_backend_cuda_context & ctx, con
+@@ -30,6 +30,9 @@ static void ggml_cuda_mul_mat_q_switch_type(ggml_backend_cuda_context & ctx, con
          case GGML_TYPE_Q8_0:
              mul_mat_q_case<GGML_TYPE_Q8_0, GGML_PREC_Q8>(ctx, args, stream);
              break;
 +        case GGML_TYPE_FP8_E4M3:
 +            mul_mat_q_case<GGML_TYPE_FP8_E4M3, GGML_PREC_Q8>(ctx, args, stream);
 +            break;
- // -----------------------------------------------------------------------
-         case GGML_TYPE_Q2_K:
-             mul_mat_q_case<GGML_TYPE_Q2_K, GGML_PREC_Q8>(ctx, args, stream);
+         case GGML_TYPE_TQ1_0:
+             mul_mat_q_case<GGML_TYPE_TQ1_0, GGML_PREC_Q8>(ctx, args, stream);
+             break;
 diff --git a/ggml/src/ggml-cuda/mmq.cu.rej b/ggml/src/ggml-cuda/mmq.cu.rej
 deleted file mode 100644
 index 23bd597b7..000000000
@@ -133,36 +132,6 @@ index 23bd597b7..000000000
 -         case GGML_TYPE_Q2_K:
 -             mul_mat_q_case<GGML_TYPE_Q2_K>(ctx, args, stream);
 -             break;
-diff --git a/ggml/src/ggml-cuda/mmq.cuh b/ggml/src/ggml-cuda/mmq.cuh
-index 217293f23..c41647727 100644
---- a/ggml/src/ggml-cuda/mmq.cuh
-+++ b/ggml/src/ggml-cuda/mmq.cuh
-@@ -645,6 +645,12 @@ static constexpr __device__ ggml_cuda_mmq_util_funcs ggml_cuda_mmq_get_util_func
-                     ggml_cuda_mmq_load_tiles_q8_0<type, J, fallback, false>,
-                     ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback>,
-                     ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
-+            case GGML_TYPE_FP8_E4M3:
-+                return ggml_cuda_mmq_util_funcs(
-+                    VDR_FP8_E4M3_Q8_1_MMQ,
-+                    ggml_cuda_mmq_load_tiles_fp8_e4m3<type, J, fallback>,
-+                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback>,
-+                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
- // ---------------------------------------------------------------------------------------------
-             case GGML_TYPE_Q2_K:
-                 return ggml_cuda_mmq_util_funcs(
-@@ -815,6 +821,12 @@ static constexpr __device__ ggml_cuda_mmq_util_funcs ggml_cuda_mmq_get_util_func
-                 ggml_cuda_mmq_load_tiles_q8_0<type, J, fallback, has_fusion>,
-                 ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4>,
-                 ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, has_fusion>);
-+        case GGML_TYPE_FP8_E4M3:
-+            return ggml_cuda_mmq_util_funcs(
-+                -1,
-+                ggml_cuda_mmq_load_tiles_fp8_e4m3<type, J, fallback>,
-+                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4>,
-+                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, false>);
- // ---------------------------------------------------------------------------------------------
-         case GGML_TYPE_Q2_K:
-             return ggml_cuda_mmq_util_funcs(
 diff --git a/ggml/src/ggml-cuda/mmq.cuh.rej b/ggml/src/ggml-cuda/mmq.cuh.rej
 deleted file mode 100644
 index 86a476888..000000000
@@ -197,10 +166,10 @@ index 86a476888..000000000
 -         case GGML_TYPE_Q2_K:
 -             return ggml_cuda_mmq_util_funcs(
 diff --git a/gguf-py/gguf/quants.py b/gguf-py/gguf/quants.py
-index 7b6527df3..18fdab93b 100644
+index 600701655..01e67f2ff 100644
 --- a/gguf-py/gguf/quants.py
 +++ b/gguf-py/gguf/quants.py
-@@ -906,12 +906,64 @@ class FP8_E4M3(__Quant, qtype=GGMLQuantizationType.FP8_E4M3):
+@@ -1002,12 +1002,64 @@ class FP8_E4M3(__Quant, qtype=GGMLQuantizationType.FP8_E4M3):
          vals = cls.e4m3_to_fp32(qs)
          return d * vals
  
@@ -267,7 +236,7 @@ index 7b6527df3..18fdab93b 100644
          Returns uint8 array shaped (rows, (cols/32)*34) for GGUFWriter.
          """
          qs = np.asarray(qs, dtype=np.uint8)
-@@ -923,22 +975,24 @@ class FP8_E4M3(__Quant, qtype=GGMLQuantizationType.FP8_E4M3):
+@@ -1019,22 +1071,24 @@ class FP8_E4M3(__Quant, qtype=GGMLQuantizationType.FP8_E4M3):
              raise ValueError(f"FP8_E4M3 pack requires cols % 32 == 0, got {cols}")
          n_blocks_per_row = cols // 32
          scale_arr = np.asarray(scale, dtype=np.float32)

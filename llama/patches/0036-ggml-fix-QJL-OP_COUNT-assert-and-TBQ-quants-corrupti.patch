@@ -29,7 +29,7 @@ index 000000000..32b89f104
 + 
 + #define GGML_RPC_MAX_SERVERS       16
 diff --git a/ggml/src/ggml-quants.c b/ggml/src/ggml-quants.c
-index 0ef396334..242ce44ec 100644
+index ea8407fa3..c6d1f40ad 100644
 --- a/ggml/src/ggml-quants.c
 +++ b/ggml/src/ggml-quants.c
 @@ -2779,6 +2779,10 @@ static inline void tbq_decode_rotated_4(const block_tbq4_0 * x, float * y) {
@@ -126,14 +126,14 @@ index 0ef396334..242ce44ec 100644
 -    }
 -}
 -
- // ====================== "True" 2-bit (de)-quantization
- 
- void dequantize_row_iq2_xxs(const block_iq2_xxs * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
+ // ====================== Ternary, group 128 (de)-quantization
+ // qs is 24 bytes, which the TQ1_0 32-then-16 byte staging cannot cover, so the
+ // stages are 32/16/8. With a 48-byte qs this is the same as TQ1_0.
 diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
-index 0c9ad0dc2..78b49c3f5 100644
+index 77193047d..929d69a36 100644
 --- a/ggml/src/ggml.c
 +++ b/ggml/src/ggml.c
-@@ -1265,6 +1265,10 @@ static const char * GGML_OP_SYMBOL[GGML_OP_COUNT] = {
+@@ -1275,6 +1275,10 @@ static const char * GGML_OP_SYMBOL[GGML_OP_COUNT] = {
  
      "flash_attn_ext(x)",
      "flash_attn_back(x)",

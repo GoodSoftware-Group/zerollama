@@ -6,12 +6,12 @@ Subject: [PATCH] graph memory reporting on failure
 ---
  ggml/include/ggml-alloc.h   |  1 +
  ggml/include/ggml-backend.h |  1 +
- ggml/src/ggml-alloc.c       | 34 +++++++++++++++++++++++++++++++---
+ ggml/src/ggml-alloc.c       | 36 +++++++++++++++++++++++++++++++++---
  ggml/src/ggml-backend.cpp   |  7 +++++++
- 4 files changed, 40 insertions(+), 3 deletions(-)
+ 4 files changed, 42 insertions(+), 3 deletions(-)
 
 diff --git a/ggml/include/ggml-alloc.h b/ggml/include/ggml-alloc.h
-index 81cce2e2a..809d5a278 100644
+index 00278f04a..10313e75e 100644
 --- a/ggml/include/ggml-alloc.h
 +++ b/ggml/include/ggml-alloc.h
 @@ -72,6 +72,7 @@ GGML_API bool ggml_gallocr_reserve_n(
@@ -20,13 +20,13 @@ index 81cce2e2a..809d5a278 100644
  GGML_API size_t ggml_gallocr_get_buffer_size(ggml_gallocr_t galloc, int buffer_id);
 +GGML_API size_t ggml_gallocr_get_attempted_buffer_size(ggml_gallocr_t galloc, int buffer_id);
  
- // Utils
- // Create a buffer and allocate all the tensors in a ggml_context
+ // create an allocator that allocates its graphs in the buffers of parent, the buffers grow to fit the graphs of the parent and of all its children
+ // and are freed with the last of these allocators
 diff --git a/ggml/include/ggml-backend.h b/ggml/include/ggml-backend.h
-index 58e771d42..366d771d6 100644
+index 2c8434b8c..0518debaa 100644
 --- a/ggml/include/ggml-backend.h
 +++ b/ggml/include/ggml-backend.h
-@@ -368,6 +368,7 @@ extern "C" {
+@@ -379,6 +379,7 @@ extern "C" {
  
      GGML_API ggml_backend_buffer_type_t ggml_backend_sched_get_buffer_type(ggml_backend_sched_t sched, ggml_backend_t backend);
      GGML_API size_t                     ggml_backend_sched_get_buffer_size(ggml_backend_sched_t sched, ggml_backend_t backend);
@@ -35,20 +35,20 @@ index 58e771d42..366d771d6 100644
      GGML_API void                 ggml_backend_sched_set_tensor_backend(ggml_backend_sched_t sched, struct ggml_tensor * node, ggml_backend_t backend);
      GGML_API ggml_backend_t       ggml_backend_sched_get_tensor_backend(ggml_backend_sched_t sched, struct ggml_tensor * node);
 diff --git a/ggml/src/ggml-alloc.c b/ggml/src/ggml-alloc.c
-index 90082d861..a1deab57f 100644
+index 101eae652..9b9baa0d9 100644
 --- a/ggml/src/ggml-alloc.c
 +++ b/ggml/src/ggml-alloc.c
-@@ -480,6 +480,7 @@ struct node_alloc {
- struct ggml_gallocr {
-     ggml_backend_buffer_type_t * bufts; // [n_buffers]
-     struct vbuffer ** buffers; // [n_buffers]
-+    size_t *buffer_sizes; // [n_buffers]
+@@ -507,6 +507,7 @@ struct ggml_gallocr {
+     struct ggml_gallocr_buf_pool * pool;
+     struct vbuffer ** buffers; // [n_buffers], pool->buffers
+     uint64_t alloc_gen; // pool->gen at the last ggml_gallocr_alloc_graph, UINT64_MAX if none
++    size_t * buffer_sizes; // [n_buffers] attempted/actual sizes for OOM reporting
      struct ggml_dyn_tallocr ** buf_tallocs; // [n_buffers]
      int n_buffers;
  
-@@ -503,6 +504,9 @@ ggml_gallocr_t ggml_gallocr_new_n(ggml_backend_buffer_type_t * bufts, int n_bufs
-     galloc->buffers = calloc(n_bufs, sizeof(struct vbuffer *));
-     GGML_ASSERT(galloc->buffers != NULL);
+@@ -565,6 +566,9 @@ ggml_gallocr_t ggml_gallocr_new_n(ggml_backend_buffer_type_t * bufts, int n_bufs
+     galloc->buffers = galloc->pool->buffers;
+     galloc->alloc_gen = UINT64_MAX;
  
 +    galloc->buffer_sizes = calloc(n_bufs, sizeof(size_t));
 +    GGML_ASSERT(galloc->buffer_sizes != NULL);
@@ -56,27 +56,32 @@ index 90082d861..a1deab57f 100644
      galloc->buf_tallocs = calloc(n_bufs, sizeof(struct ggml_dyn_tallocr *));
      GGML_ASSERT(galloc->buf_tallocs != NULL);
  
-@@ -570,6 +574,7 @@ void ggml_gallocr_free(ggml_gallocr_t galloc) {
+@@ -642,6 +646,7 @@ void ggml_gallocr_free(ggml_gallocr_t galloc) {
      ggml_hash_set_free(&galloc->hash_set);
      free(galloc->hash_values);
      free(galloc->bufts);
 +    free(galloc->buffer_sizes);
-     free(galloc->buffers);
      free(galloc->buf_tallocs);
      free(galloc->node_allocs);
-@@ -899,6 +904,8 @@ static bool ggml_gallocr_reserve_n_impl(
-         }
+     free(galloc->leaf_allocs);
+@@ -969,11 +974,13 @@ static bool ggml_gallocr_reserve_n_impl(
      }
  
-+    bool success = true;
-+
      // reallocate buffers if needed
++    bool success = true;
      for (int i = 0; i < galloc->n_buffers; i++) {
          // if the buffer type is used multiple times, we reuse the same buffer
-@@ -935,15 +942,20 @@ static bool ggml_gallocr_reserve_n_impl(
-                 galloc->buffers[i] = NULL;
-             } else {
-                 galloc->buffers[i] = ggml_vbuffer_alloc(galloc->bufts[i], galloc->buf_tallocs[i], GGML_BACKEND_BUFFER_USAGE_COMPUTE);
+         for (int j = 0; j < i; j++) {
+             if (galloc->buf_tallocs[j] == galloc->buf_tallocs[i]) {
+                 galloc->buffers[i] = galloc->buffers[j];
++                galloc->buffer_sizes[i] = galloc->buffer_sizes[j];
+                 break;
+             }
+         }
+@@ -1018,15 +1025,22 @@ static bool ggml_gallocr_reserve_n_impl(
+             galloc->pool->gen++;
+             if (!no_alloc) {
+                 galloc->buffers[i] = ggml_vbuffer_alloc(galloc->bufts[i], galloc->buf_tallocs[i], shared ? prev_sizes : NULL, GGML_BACKEND_BUFFER_USAGE_COMPUTE);
 -                if (galloc->buffers[i] == NULL) {
 +                if (galloc->buffers[i]) {
 +                    galloc->buffer_sizes[i] = ggml_vbuffer_size(galloc->buffers[i]);
@@ -86,9 +91,11 @@ index 90082d861..a1deab57f 100644
 +                    galloc->buffer_sizes[i] = new_size;
 +                    success = false;
                  }
++            } else {
++                galloc->buffer_sizes[i] = new_size;
              }
 +        } else {
-+            galloc->buffer_sizes[i] = ggml_vbuffer_size(galloc->buffers[i]);
++            galloc->buffer_sizes[i] = galloc->buffers[i] ? ggml_vbuffer_size(galloc->buffers[i]) : 0;
          }
      }
  
@@ -97,7 +104,7 @@ index 90082d861..a1deab57f 100644
  }
  
  void ggml_gallocr_reserve_n_size(
-@@ -1113,6 +1125,22 @@ size_t ggml_gallocr_get_buffer_size(ggml_gallocr_t galloc, int buffer_id) {
+@@ -1208,6 +1222,22 @@ size_t ggml_gallocr_get_buffer_size(ggml_gallocr_t galloc, int buffer_id) {
      return ggml_vbuffer_size(galloc->buffers[buffer_id]);
  }
  
@@ -121,10 +128,10 @@ index 90082d861..a1deab57f 100644
  
  static struct ggml_tensor ** ggml_backend_alloc_ctx_tensors_from_buft_collect(
 diff --git a/ggml/src/ggml-backend.cpp b/ggml/src/ggml-backend.cpp
-index 9a12391bb..5fc7564eb 100644
+index 2e7e0ed7f..58680f9c1 100644
 --- a/ggml/src/ggml-backend.cpp
 +++ b/ggml/src/ggml-backend.cpp
-@@ -2634,6 +2634,13 @@ size_t ggml_backend_sched_get_buffer_size(ggml_backend_sched_t sched, ggml_backe
+@@ -2805,6 +2805,13 @@ size_t ggml_backend_sched_get_buffer_size(ggml_backend_sched_t sched, ggml_backe
      return ggml_gallocr_get_buffer_size(sched->galloc, backend_index);
  }
  

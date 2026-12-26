@@ -718,7 +718,7 @@ index 3cf6f5038..6e845b6c4 100644
          memcpy(g_session.lastDflashQ, q, (size_t) qn * sizeof(float));
      }
 diff --git a/common/speculative.cpp b/common/speculative.cpp
-index db54aef53..2c23c3633 100644
+index 478a4bcd9..d607be65a 100644
 --- a/common/speculative.cpp
 +++ b/common/speculative.cpp
 @@ -1,5 +1,7 @@
@@ -729,7 +729,7 @@ index db54aef53..2c23c3633 100644
  #include "common.h"
  #include "ggml.h"
  #include "ggml-cpp.h"
-@@ -338,6 +340,9 @@ struct common_speculative_impl_draft_simple : public common_speculative_impl {
+@@ -339,6 +341,9 @@ struct common_speculative_impl_draft_simple : public common_speculative_impl {
              return true;
          }
  
@@ -739,7 +739,7 @@ index db54aef53..2c23c3633 100644
          const int ret = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get());
  
          if (ret != 0) {
-@@ -352,6 +357,8 @@ struct common_speculative_impl_draft_simple : public common_speculative_impl {
+@@ -353,6 +358,8 @@ struct common_speculative_impl_draft_simple : public common_speculative_impl {
      void draft(common_speculative_draft_params_vec & dparams) override {
          auto & ctx_dft = params.ctx_dft;
  
@@ -748,7 +748,7 @@ index db54aef53..2c23c3633 100644
          batch.clear();
  
          // keep track of which sequences are still drafting
-@@ -391,6 +398,9 @@ struct common_speculative_impl_draft_simple : public common_speculative_impl {
+@@ -392,6 +399,9 @@ struct common_speculative_impl_draft_simple : public common_speculative_impl {
              return;
          }
  
@@ -758,7 +758,7 @@ index db54aef53..2c23c3633 100644
          int i = 0;
  
          while (n_drafting > 0) {
-@@ -459,6 +469,9 @@ struct common_speculative_impl_draft_simple : public common_speculative_impl {
+@@ -460,6 +470,9 @@ struct common_speculative_impl_draft_simple : public common_speculative_impl {
                  break;
              }
  
@@ -832,10 +832,10 @@ index 000000000..c4f733886
 +                     n_drafting--;
 + 
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index 49db56717..8f3a66ba3 100644
+index e9cb5d4d6..f5146e755 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
-@@ -4793,6 +4793,26 @@ void llama_set_nextn_layer_offset(llama_context * ctx, int32_t offset) {
+@@ -5307,6 +5307,26 @@ void llama_set_nextn_layer_offset(llama_context * ctx, int32_t offset) {
      ctx->set_nextn_layer_offset(offset);
  }
  
@@ -863,10 +863,10 @@ index 49db56717..8f3a66ba3 100644
      if (!ctx) {
          return nullptr;
 diff --git a/src/llama-ext.h b/src/llama-ext.h
-index add177e04..2eea1f3f4 100644
+index decc78550..91e92ee3c 100644
 --- a/src/llama-ext.h
 +++ b/src/llama-ext.h
-@@ -178,6 +178,89 @@ LLAMA_API const int32_t * llama_model_target_layer_ids  (const struct llama_mode
+@@ -252,6 +252,89 @@ LLAMA_API const int32_t * llama_model_target_layer_ids  (const struct llama_mode
  // returns the number of extracted layers from target model
  LLAMA_API uint32_t        llama_model_target_layer_ids_n(const struct llama_model * model);
  

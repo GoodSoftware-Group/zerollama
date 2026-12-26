@@ -9,7 +9,7 @@ Subject: [PATCH] ollama: compat loader hook call sites (b9611)
  2 files changed, 29 insertions(+)
 
 diff --git a/src/llama-model-loader.cpp b/src/llama-model-loader.cpp
-index 83c8c042b..9976060cf 100644
+index 43d001b4d..76a0b0ea8 100644
 --- a/src/llama-model-loader.cpp
 +++ b/src/llama-model-loader.cpp
 @@ -5,6 +5,7 @@
@@ -20,7 +20,7 @@ index 83c8c042b..9976060cf 100644
  
  #include <algorithm>
  #include <array>
-@@ -579,6 +580,7 @@ llama_model_loader::llama_model_loader(
+@@ -585,6 +586,7 @@ llama_model_loader::llama_model_loader(
          }
  
          get_key(llm_kv(LLM_KV_GENERAL_ARCHITECTURE), arch_name, false);
@@ -28,7 +28,7 @@ index 83c8c042b..9976060cf 100644
          llm_kv = LLM_KV(llm_arch_from_string(arch_name));
  
          files.emplace_back(new llama_file(fname.c_str(), "rb", use_direct_io));
-@@ -589,6 +591,9 @@ llama_model_loader::llama_model_loader(
+@@ -595,6 +597,9 @@ llama_model_loader::llama_model_loader(
          // so we build a unified tensors index for weights.
          for (ggml_tensor * cur = ggml_get_first_tensor(ctx); cur; cur = ggml_get_next_tensor(ctx, cur)) {
              std::string tensor_name = std::string(cur->name);
@@ -38,7 +38,7 @@ index 83c8c042b..9976060cf 100644
              // make sure there is no duplicated tensor names
              if (weights_map.find(tensor_name) != weights_map.end()) {
                  throw std::runtime_error(format("invalid model: tensor '%s' is duplicated", ggml_get_name(cur)));
-@@ -721,6 +726,9 @@ llama_model_loader::llama_model_loader(
+@@ -727,6 +732,9 @@ llama_model_loader::llama_model_loader(
              const uint16_t file_idx = files.size() - 1;
              for (ggml_tensor * cur = ggml_get_first_tensor(ctx); cur; cur = ggml_get_next_tensor(ctx, cur)) {
                  const std::string tensor_name = cur->name;
@@ -48,7 +48,7 @@ index 83c8c042b..9976060cf 100644
                  auto it = weights_map.find(tensor_name);
                  if (it != weights_map.end()) {
                      // only override tensors of the model, not of another extra shard
-@@ -788,6 +796,9 @@ llama_model_loader::llama_model_loader(
+@@ -794,6 +802,9 @@ llama_model_loader::llama_model_loader(
          // Save tensors data offset info of the main file.
          for (ggml_tensor * cur = ggml_get_first_tensor(ctx); cur; cur = ggml_get_next_tensor(ctx, cur)) {
              std::string tensor_name = std::string(cur->name);
@@ -58,7 +58,7 @@ index 83c8c042b..9976060cf 100644
              // make sure there is no duplicated tensor names
              if (weights_map.find(tensor_name) != weights_map.end()) {
                  throw std::runtime_error(format("invalid model: tensor '%s' is duplicated", ggml_get_name(cur)));
-@@ -1878,6 +1889,7 @@ bool llama_model_loader::load_all_data(
+@@ -1885,6 +1896,7 @@ bool llama_model_loader::load_all_data(
          }
  
          size_t n_size = ggml_nbytes(cur);
@@ -67,7 +67,7 @@ index 83c8c042b..9976060cf 100644
          const bool from_mapping = use_mmap || lazy.has(cur);
  
 diff --git a/tools/mtmd/mtmd-model.cpp b/tools/mtmd/mtmd-model.cpp
-index 508dfbe94..e33658bc7 100644
+index d770d2495..88cd652e0 100644
 --- a/tools/mtmd/mtmd-model.cpp
 +++ b/tools/mtmd/mtmd-model.cpp
 @@ -7,6 +7,7 @@
@@ -89,7 +89,7 @@ index 508dfbe94..e33658bc7 100644
          const int n_tensors = gguf_get_n_tensors(ctx_gguf.get());
  
          // print gguf info
-@@ -4452,6 +4457,9 @@ struct mtmd_model_loader {
+@@ -4750,6 +4755,9 @@ struct mtmd_model_loader {
                      auto it_off = tensor_offset.find(t->name);
                      GGML_ASSERT(it_off != tensor_offset.end() && "no offset for tensor");
                      const size_t offset = it_off->second;
@@ -99,7 +99,7 @@ index 508dfbe94..e33658bc7 100644
                      fin.seekg(offset, std::ios::beg);
                      if (!fin) {
                          throw std::runtime_error(mtmd_format("%s: failed to seek for tensor %s\n", __func__, t->name));
-@@ -5193,6 +5201,15 @@ size_t mtmd_model::cbx_read_tensor(const char * name, float * out, size_t n_max)
+@@ -5515,6 +5523,15 @@ size_t mtmd_model::cbx_read_tensor(const char * name, float * out, size_t n_max)
  }
  
  int mtmd_model::n_mmproj_embd() const {

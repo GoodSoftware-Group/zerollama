@@ -274,7 +274,7 @@ index 000000000..32705a314
 +#endif
 +
 diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
-index 426c48741..723261c36 100644
+index 1638cd8db..6ca290dd0 100644
 --- a/src/CMakeLists.txt
 +++ b/src/CMakeLists.txt
 @@ -33,6 +33,7 @@ set(LLAMA_CORE_SOURCES
@@ -285,8 +285,8 @@ index 426c48741..723261c36 100644
      llama-mmap.cpp
      llama-model-loader.cpp
      llama-model-saver.cpp
-@@ -42,6 +43,8 @@ set(LLAMA_CORE_SOURCES
-     llama-vocab.cpp
+@@ -43,6 +44,8 @@ set(LLAMA_CORE_SOURCES
+     llama-vocab-regex.cpp
      unicode-data.cpp
      unicode.cpp
 +    ollama-compat/llama-ollama-compat.cpp
@@ -294,7 +294,7 @@ index 426c48741..723261c36 100644
  )
  
  add_library(llama
-@@ -66,6 +69,7 @@ set_source_files_properties(${LLAMA_CORE_SOURCES} ../include/llama.h unicode.h
+@@ -67,6 +70,7 @@ set_source_files_properties(${LLAMA_CORE_SOURCES} ../include/llama.h unicode.h
  configure_file(llama-version.h.in ${CMAKE_CURRENT_BINARY_DIR}/llama-version.h @ONLY)
  
  target_include_directories(llama PRIVATE . ${CMAKE_CURRENT_BINARY_DIR})
@@ -302,7 +302,7 @@ index 426c48741..723261c36 100644
  target_include_directories(llama PUBLIC ../include)
  target_compile_features   (llama PRIVATE cxx_std_17) # don't bump
  
-@@ -75,5 +79,8 @@ target_link_libraries(llama PUBLIC ggml PRIVATE Threads::Threads)
+@@ -76,5 +80,8 @@ target_link_libraries(llama PUBLIC ggml PRIVATE Threads::Threads)
  if (BUILD_SHARED_LIBS)
      set_target_properties(llama PROPERTIES POSITION_INDEPENDENT_CODE ON)
      target_compile_definitions(llama PRIVATE LLAMA_BUILD)
@@ -312,15 +312,15 @@ index 426c48741..723261c36 100644
 +# zerollama Phase 15 v47: external buffer alias probe + validate (no tensor mutation)
 +target_compile_definitions(llama PRIVATE LLAMA_KV_EXT_EXTERNAL_ALIAS=1)
 diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
-index c0166d30b..bcbd7fce3 100644
+index ecd14c68d..cf621e17e 100644
 --- a/src/llama-kv-cache.cpp
 +++ b/src/llama-kv-cache.cpp
-@@ -80,9 +80,11 @@ llama_kv_cache::llama_kv_cache(
-     const  layer_reuse_cb & reuse,
-     const  layer_share_cb & share,
+@@ -88,9 +88,11 @@ llama_kv_cache::llama_kv_cache(
                 const char * name_tag,
--                     bool   is_indexer) :
-+                     bool   is_indexer,
+                      bool   is_indexer,
+                const char * mmap_dir,
+-    const layer_filter_cb & filter_mmap) :
++    const layer_filter_cb & filter_mmap,
 +                 uint32_t   kv_size_max) :
      model(model), hparams(hparams), v_trans(v_trans),
      n_seq_max(n_seq_max), n_stream(unified ? 1 : n_seq_max), n_swa(n_swa), is_indexer(is_indexer),
@@ -329,10 +329,10 @@ index c0166d30b..bcbd7fce3 100644
      other(static_cast<llama_kv_cache *>(mem_other)),
      v_cells_impl(other ? other->v_cells_impl : std::make_shared<llama_kv_cells_vec>()),
 diff --git a/src/llama-kv-cache.h b/src/llama-kv-cache.h
-index acff46e19..666d4c586 100644
+index 07cd83ea2..b51aa5f41 100644
 --- a/src/llama-kv-cache.h
 +++ b/src/llama-kv-cache.h
-@@ -93,9 +93,6 @@ public:
+@@ -95,9 +95,6 @@ public:
  
      using slot_info_vec_t = std::vector<slot_info>;
  
@@ -342,17 +342,17 @@ index acff46e19..666d4c586 100644
      llama_kv_cache(
              const llama_model & model,
                           bool   no_alloc,
-@@ -116,7 +113,8 @@ public:
-         // a model can hold more than one cache, so the tensor names have to stay unique
-                  const char *   name_tag = "",
-         // lightning indexer keys are rotated with the indexer RoPE parameters
--                       bool   is_indexer = false);
-+                       bool   is_indexer = false,
+@@ -121,7 +118,8 @@ public:
+                        bool   is_indexer = false,
+         // keep the K/V of the filtered layers (all if filter_mmap is null) in a file in this dir, mapped to host memory
+                  const char *   mmap_dir = nullptr,
+-        const layer_filter_cb & filter_mmap = nullptr);
++        const layer_filter_cb & filter_mmap = nullptr,
 +                     uint32_t   kv_size_max = 0);
  
      ~llama_kv_cache() = default;
  
-@@ -160,14 +158,24 @@ public:
+@@ -173,14 +171,24 @@ public:
      uint32_t get_size()     const;
      uint32_t get_n_seq_max() const;
      uint32_t get_n_stream() const;
@@ -379,7 +379,7 @@ index acff46e19..666d4c586 100644
  
      const llama_kv_cells & get_cells(llama_seq_id seq_id) const;
  
-@@ -348,6 +356,24 @@ private:
+@@ -374,6 +382,24 @@ private:
  
      std::vector<kv_layer> layers;
  
@@ -996,12 +996,12 @@ index 000000000..05760aa00
 +/Users/user1/Sites/inference/zerollama/llama/compat/llama-ollama-compat.h
 \ No newline at end of file
 diff --git a/tools/mtmd/CMakeLists.txt b/tools/mtmd/CMakeLists.txt
-index 273c5148f..9a9d87d31 100644
+index 460c96f56..3ddb6d523 100644
 --- a/tools/mtmd/CMakeLists.txt
 +++ b/tools/mtmd/CMakeLists.txt
-@@ -128,6 +128,10 @@ set_source_files_properties(${MTMD_CORE_SOURCES}
+@@ -131,6 +131,10 @@ set_source_files_properties(${MTMD_CORE_SOURCES}
  target_link_libraries     (mtmd PUBLIC ggml llama)
- target_link_libraries     (mtmd PRIVATE Threads::Threads vendor::hash vendor::miniaudio vendor::stb vendor::sheredom)
+ target_link_libraries     (mtmd PRIVATE Threads::Threads vendor::hash vendor::miniaudio vendor::wuffs vendor::sheredom)
  target_include_directories(mtmd PUBLIC  .)
 +target_include_directories(mtmd PRIVATE ../..)
 +target_include_directories(mtmd PRIVATE ../../vendor)

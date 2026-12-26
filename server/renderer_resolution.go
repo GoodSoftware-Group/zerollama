@@ -47,6 +47,9 @@ func defaultRendererForFamily(m *Model) string {
 	switch m.PrimaryFamily() {
 	case "qwen35", "qwen35moe":
 		return "qwen3.5"
+	case "qwen4exp", "qwen4":
+		// Tip GGUF arch; chat template matches qwen3.5 until a dedicated renderer exists.
+		return "qwen3.5"
 	case "deepseek4", "deepseek3", "deepseek2":
 		// Flash/V3/V2 share the deepseek3 chat framing; passthrough {{ .Prompt }}
 		// otherwise yields gibberish on /api/chat.

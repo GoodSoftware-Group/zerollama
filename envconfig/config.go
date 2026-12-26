@@ -737,6 +737,7 @@ func AsMap() map[string]EnvVar {
 		"ANE_REPO":                                 {"ANE_REPO", ANERepo(), "maderix/ane checkout for ANE probe bridge"},
 		"ZEROLLAMA_ANE_DRAFT":                      {"ZEROLLAMA_ANE_DRAFT", ANEDraftEnabled(), "Route speculative draft to ANE when wired (default off)"},
 		"ZEROLLAMA_GGML_MTP":                       {"ZEROLLAMA_GGML_MTP", GgmlMTPObserveEnabled(), "ollamarunner MTP observe+2-token verify (default off; lab only)"},
+		"ZEROLLAMA_THERMAL_BACKOFF":                {"ZEROLLAMA_THERMAL_BACKOFF", Var("ZEROLLAMA_THERMAL_BACKOFF"), "Darwin ollama-engine: idle between long prefill chunks when thermalState is fair+/serious/critical (off/0/false to disable; default on)"},
 		"ZEROLLAMA_EDGE":                           {"ZEROLLAMA_EDGE", EdgeMode(), "Phase 16 upstream-shaped edge: llama-server GGUF, runtime chat off (1/on)"},
 		"ZEROLLAMA_RUNTIME_DARWIN_SIDECAR":         {"ZEROLLAMA_RUNTIME_DARWIN_SIDECAR", darwinSidecarEnvDisplay(), "Darwin uv sidecar: unset/on=persist, managed=kill with serve, 0=off"},
 		"ZEROLLAMA_MEMORY_RECLAIM_THRESHOLD":       {"ZEROLLAMA_MEMORY_RECLAIM_THRESHOLD", MemoryReclaimThreshold(), "GPU VRAM usage ratio (0–1) to evict idle LRU runner; 0=off"},

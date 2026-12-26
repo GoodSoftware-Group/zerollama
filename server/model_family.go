@@ -82,6 +82,8 @@ func defaultParserForFamily(m *Model) string {
 	switch m.PrimaryFamily() {
 	case "qwen35", "qwen35moe":
 		return "qwen3.5"
+	case "qwen4exp", "qwen4":
+		return "qwen3.5"
 	case "deepseek4", "deepseek3", "deepseek2":
 		return "deepseek3"
 	case "bailing_hybrid", "bailingmoev3forcausallm", "raon1_mini", "raon1miniforcausallm":

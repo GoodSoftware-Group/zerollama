@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: zerollama <zerollama@local>
+Date: Sat, 24 Oct 2026 20:47:14 -0700
+Subject: [PATCH] fix: restore MultiDecode ubatch fields and milady dflash
+ tensors
+
+Rejected 0126/0127 hunks left llama-batch.cpp referencing parent/node_id
+without data_t members; dflash-draft.cpp needs dflash_fc on llama_model.
+---
+ src/llama-batch.h | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/src/llama-batch.h b/src/llama-batch.h
+index 0c7fcf672..f3fd9c870 100644
+--- a/src/llama-batch.h
++++ b/src/llama-batch.h
+@@ -70,6 +70,9 @@ struct llama_ubatch {
+     int32_t      *  span;       // [n_tokens], NULL if no entry has one, see llama_batch_ext_set_pool_span()
+     int32_t      *  span_type;  // [n_tokens], NULL if no entry has a span
+     int32_t      *  attn_scope; // [n_tokens], NULL if no entry has one, see llama_batch_ext_set_attn_scope()
++    int32_t      *  parent;           // [n_tokens] MultiDecode; NULL = off
++    int32_t      *  node_id;          // [n_tokens] MultiDecode MD1; NULL = off/synth
++    int32_t      *  parent_node_id;   // [n_tokens] MultiDecode MD1; NULL = off/synth
+ 
+     struct data_t {
+         const ggml_tensor * embd_tensor = nullptr;
+@@ -89,6 +92,9 @@ struct llama_ubatch {
+         std::vector<int32_t>        span;
+         std::vector<int32_t>        span_type;
+         std::vector<int32_t>        attn_scope;
++        std::vector<int32_t>        parent;      // MultiDecode ancestor KQ mask
++        std::vector<int32_t>        node_id;
++        std::vector<int32_t>        parent_node_id;
+ 
+         std::vector<llama_seq_id> seq_id_data;
+     };

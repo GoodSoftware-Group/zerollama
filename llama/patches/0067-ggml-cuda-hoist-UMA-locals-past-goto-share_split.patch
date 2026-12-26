@@ -8,10 +8,10 @@ Subject: [PATCH] ggml-cuda: hoist UMA locals past goto share_split
  1 file changed, 7 insertions(+)
 
 diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
-index b0e3347e7..336e6fb7c 100644
+index 8872e01fa..084e2f8d5 100644
 --- a/ggml/src/ggml-cuda/ggml-cuda.cu
 +++ b/ggml/src/ggml-cuda/ggml-cuda.cu
-@@ -4121,6 +4121,13 @@ static void ggml_backend_cuda_device_get_memory(ggml_backend_dev_t dev, size_t *
+@@ -3570,6 +3570,13 @@ static void ggml_backend_cuda_device_get_memory(ggml_backend_dev_t dev, size_t *
      std::lock_guard<std::mutex> lock(ctx->device_mutex);
  #endif
  

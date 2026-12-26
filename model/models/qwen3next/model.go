@@ -543,6 +543,17 @@ func defaultVHeadReordered(arch string) bool {
 	return arch == "qwen35" || arch == "qwen35moe"
 }
 
+// trunkLayerCount drops NextN blocks that llama.cpp stores inside block_count.
+// Those blocks are full-attention draft layers (blk.N.nextn.*) and are not
+// executed in the trunk. Counting them as gated-delta layers fails init:
+// they have attn_q/k/v, not attn_qkv/attn_gate.
+func trunkLayerCount(blockCount, nextn int) int {
+	if nextn <= 0 || nextn >= blockCount {
+		return blockCount
+	}
+	return blockCount - nextn
+}
+
 func inferRecurrentLayers(headCountKV []uint64, numLayers int, fullAttentionInterval uint32) ([]bool, error) {
 	isRecurrent := make([]bool, numLayers)
 
@@ -598,7 +609,9 @@ func inferRecurrentLayers(headCountKV []uint64, numLayers int, fullAttentionInte
 }
 
 func New(c fs.Config) (model.Model, error) {
-	numLayers := int(c.Uint("block_count"))
+	blockCount := int(c.Uint("block_count"))
+	nextn := int(c.Uint("nextn_predict_layers"))
+	numLayers := trunkLayerCount(blockCount, nextn)
 	layers := make([]Layer, numLayers)
 
 	// Get per-layer head counts (for detecting layer type)
@@ -610,6 +623,10 @@ func New(c fs.Config) (model.Model, error) {
 	var headCountKV []uint64
 	if hc, ok := c.(headCounts); ok {
 		headCountKV = hc.HeadCountKV()
+	}
+	// HeadCountKV is padded out to block_count, which includes NextN blocks.
+	if len(headCountKV) > numLayers {
+		headCountKV = headCountKV[:numLayers]
 	}
 
 	isRecurrent, err := inferRecurrentLayers(headCountKV, numLayers, c.Uint("full_attention_interval"))

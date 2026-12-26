@@ -46,10 +46,10 @@ index c95415fcb..b4c879861 100644
  #endif
  
 diff --git a/src/llama-kv-cache.cpp b/src/llama-kv-cache.cpp
-index 544e699f2..73418c431 100644
+index d35e95e7b..94cda5769 100644
 --- a/src/llama-kv-cache.cpp
 +++ b/src/llama-kv-cache.cpp
-@@ -282,19 +282,35 @@ llama_kv_cache::llama_kv_cache(
+@@ -376,19 +376,35 @@ llama_kv_cache::llama_kv_cache(
      for (auto & [buft, ctx] : ctx_map) {
          ggml_backend_buffer_t buf = nullptr;
  

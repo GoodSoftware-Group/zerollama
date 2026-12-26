@@ -11731,7 +11731,7 @@ index 000000000..8c0735b77
 +    return IOSurfaceLookup(surfaceID);
 +}
 diff --git a/src/llama-context.cpp b/src/llama-context.cpp
-index 35308bf3e..0dc311b4d 100644
+index 30b6d1ecf..9fb20c5eb 100644
 --- a/src/llama-context.cpp
 +++ b/src/llama-context.cpp
 @@ -18,6 +18,7 @@
@@ -11742,7 +11742,7 @@ index 35308bf3e..0dc311b4d 100644
  #include <limits>
  #include <stdexcept>
  #include <string>
-@@ -1696,6 +1697,41 @@ void llama_context::set_nextn_layer_offset(int32_t offset) {
+@@ -2031,6 +2032,41 @@ void llama_context::set_nextn_layer_offset(int32_t offset) {
      cparams.nextn_layer_offset = offset;
  }
  
@@ -11784,7 +11784,7 @@ index 35308bf3e..0dc311b4d 100644
  void llama_context::set_causal_attn(bool value) {
      LLAMA_LOG_DEBUG("%s: value = %d\n", __func__, value);
  
-@@ -4776,6 +4812,28 @@ float * llama_get_embeddings_layer_inp(llama_context * ctx, uint32_t lid) {
+@@ -5289,6 +5325,28 @@ float * llama_get_embeddings_layer_inp(llama_context * ctx, uint32_t lid) {
      return ctx->get_embeddings_layer_inp(lid);
  }
  
@@ -11814,10 +11814,10 @@ index 35308bf3e..0dc311b4d 100644
      return ctx->set_sampler(seq_id, smpl);
  }
 diff --git a/src/llama-context.h b/src/llama-context.h
-index 3e3921c7d..bb5bec534 100644
+index 3a6bb23ae..dfcb8571d 100644
 --- a/src/llama-context.h
 +++ b/src/llama-context.h
-@@ -137,6 +137,12 @@ struct llama_context {
+@@ -141,6 +141,12 @@ struct llama_context {
      bool set_ctx_state_src(llama_context * ctx_src);
      bool supports_state_row() const;
      void set_nextn_layer_offset(int32_t offset);
@@ -11831,10 +11831,10 @@ index 3e3921c7d..bb5bec534 100644
  
      void set_adapters_lora(llama_adapter_lora ** adapters, size_t n_adapters, float * scales);
 diff --git a/src/llama-ext.h b/src/llama-ext.h
-index a77b2f409..add177e04 100644
+index 112d06134..decc78550 100644
 --- a/src/llama-ext.h
 +++ b/src/llama-ext.h
-@@ -150,6 +150,34 @@ LLAMA_API const char * llama_model_decision_label(const struct llama_model * mod
+@@ -224,6 +224,34 @@ LLAMA_API std::vector<float> llama_model_decision_calibration(const struct llama
  // model/context data extraction
  //
  

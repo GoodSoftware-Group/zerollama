@@ -1,0 +1,151 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: zerollama <zerollama@local>
+Date: Thu, 30 Jul 2026 04:10:00 -0700
+Subject: [PATCH] unicode: flatten GPT-2 byte-encode LUT + printable ASCII skip
+ (0117)
+
+Replace per-byte unordered_map/string += with a flat enc table and
+skip remapping for words that are only 0x21..0x7E. ~1.33x on Qwen/GPT-2
+ASCII megaprompts; identity vs LLAMA_BPE_NO_BYTE_ENC_FAST. See
+docs/faster-bpe-tokenize.md (M15d / 0117).
+---
+ src/llama-vocab-regex.cpp | 11 +-----
+ src/unicode.cpp           | 81 ++++++++++++++++++++++++++++++++-------
+ src/unicode.h             |  3 ++
+ 3 files changed, 72 insertions(+), 23 deletions(-)
+
+diff --git a/src/llama-vocab-regex.cpp b/src/llama-vocab-regex.cpp
+index 6695579e7..c809b4cc8 100644
+--- a/src/llama-vocab-regex.cpp
++++ b/src/llama-vocab-regex.cpp
+@@ -813,16 +813,7 @@ std::vector<size_t> llama_vocab_regex::split_slow(const std::vector<uint32_t> &
+ }
+ 
+ static std::vector<std::string> byte_encode_words(const std::vector<std::string> & bpe_words) {
+-    std::vector<std::string> bpe_encoded_words;
+-    bpe_encoded_words.reserve(bpe_words.size());
+-    for (const auto & word : bpe_words) {
+-        auto & encoded_token = bpe_encoded_words.emplace_back();
+-        encoded_token.reserve(word.size() * 2); // remapped bytes are often 2-byte UTF-8
+-        for (unsigned char c : word) {
+-            encoded_token += unicode_byte_to_utf8(c);
+-        }
+-    }
+-    return bpe_encoded_words;
++    return unicode_byte_encoding_process(bpe_words);
+ }
+ 
+ std::vector<std::string> llama_vocab_regex_split(const std::string & text, const std::vector<llama_vocab_regex> & regexes, bool byte_encode) {
+diff --git a/src/unicode.cpp b/src/unicode.cpp
+index 57247a821..1e20453d6 100644
+--- a/src/unicode.cpp
++++ b/src/unicode.cpp
+@@ -207,6 +207,74 @@ static std::vector<int> unicode_cpt_to_byte_map() {
+     return map;
+ }
+ 
++std::vector<std::string> unicode_byte_encoding_process(const std::vector<std::string> & bpe_words) {
++    // WHY (0117): stock did unordered_map lookup + temporary std::string per byte, then
++    // `+=` into the output. Printable ASCII 0x21..0x7E maps to itself (1-byte UTF-8) —
++    // those words are identity. Flattened LUT + append(len) for the rest.
++    // LLAMA_BPE_NO_BYTE_ENC_FAST=1 keeps the old map+= path for identity A/B.
++    if (getenv("LLAMA_BPE_NO_BYTE_ENC_FAST") != nullptr) {
++        std::vector<std::string> bpe_encoded_words;
++        bpe_encoded_words.reserve(bpe_words.size());
++        for (const auto & word : bpe_words) {
++            std::string encoded_token;
++            encoded_token.reserve(word.size() * 2);
++            for (unsigned char c : word) {
++                encoded_token += unicode_byte_to_utf8(c);
++            }
++            bpe_encoded_words.emplace_back(std::move(encoded_token));
++        }
++        return bpe_encoded_words;
++    }
++
++    struct enc {
++        char    d[4];
++        uint8_t n;
++    };
++    static enc table[256];
++    static bool init = false;
++    if (!init) {
++        const auto map = unicode_byte_to_utf8_map();
++        for (int ch = 0; ch < 256; ++ch) {
++            const std::string & s = map.at((uint8_t) ch);
++            enc & e = table[ch];
++            e.n = (uint8_t) s.size();
++            assert(e.n <= 4);
++            for (uint8_t i = 0; i < e.n; ++i) {
++                e.d[i] = s[i];
++            }
++        }
++        for (int ch = 0x21; ch <= 0x7E; ++ch) {
++            assert(table[ch].n == 1 && table[ch].d[0] == (char) ch);
++        }
++        init = true;
++    }
++
++    auto word_is_printable_ascii = [](const std::string & word) -> bool {
++        for (unsigned char c : word) {
++            if (c < 0x21u || c > 0x7Eu) {
++                return false;
++            }
++        }
++        return true;
++    };
++
++    std::vector<std::string> bpe_encoded_words;
++    bpe_encoded_words.reserve(bpe_words.size());
++    for (const auto & word : bpe_words) {
++        if (word_is_printable_ascii(word)) {
++            bpe_encoded_words.push_back(word);
++            continue;
++        }
++        auto & encoded_token = bpe_encoded_words.emplace_back();
++        encoded_token.reserve(word.size() * 2); // remapped bytes are often 2-byte UTF-8
++        for (unsigned char c : word) {
++            const enc & e = table[c];
++            encoded_token.append(e.d, e.n);
++        }
++    }
++    return bpe_encoded_words;
++}
++
+ // case folding for the letters of (?i:'s|'t|'re|'ve|'m|'ll|'d), U+017F (long s) folds to s
+ static uint32_t unicode_fold_contraction(uint32_t cpt) {
+     return cpt == 0x017F ? 's' : unicode_tolower(cpt);
+@@ -645,19 +713,6 @@ static void unicode_regex_split_qwen2_ascii_bytes_seg(
+     }
+ }
+ 
+-static std::vector<std::string> unicode_byte_encoding_process(const std::vector<std::string> & bpe_words) {
+-    std::vector<std::string> bpe_encoded_words;
+-    bpe_encoded_words.reserve(bpe_words.size());
+-    for (const auto & word : bpe_words) {
+-        auto & encoded_token = bpe_encoded_words.emplace_back();
+-        encoded_token.reserve(word.size() * 2); // remapped bytes are often 2-byte UTF-8
+-        for (unsigned char c : word) {
+-            encoded_token += unicode_byte_to_utf8(c);
+-        }
+-    }
+-    return bpe_encoded_words;
+-}
+-
+ static std::vector<std::string> unicode_regex_split_qwen2_ascii_bytes(const std::string & text, bool byte_encode) {
+     std::vector<size_t> bpe_offsets;
+     bpe_offsets.reserve(std::max<size_t>(1, text.size() / 3));
+diff --git a/src/unicode.h b/src/unicode.h
+index a8f3c95cb..803ad3352 100644
+--- a/src/unicode.h
++++ b/src/unicode.h
+@@ -105,6 +105,9 @@ uint32_t    unicode_cpt_from_utf8(const std::string & utf8, size_t & offset);
+ 
+ std::vector<uint32_t> unicode_cpts_from_utf8(const std::string & utf8);
+ 
++// GPT-2 byte-level remap of each word (printable ASCII words pass through unchanged)
++std::vector<std::string> unicode_byte_encoding_process(const std::vector<std::string> & bpe_words);
++
+ std::vector<uint32_t> unicode_cpts_normalize_nfd(const std::vector<uint32_t> & cpts);
+ std::vector<uint32_t> unicode_cpts_normalize_nfc(const std::vector<uint32_t> & cpts);
+ 

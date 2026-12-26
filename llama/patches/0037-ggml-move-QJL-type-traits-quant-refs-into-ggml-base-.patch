@@ -14,7 +14,7 @@ does not link ggml-cpu; provide a base shim and keep SIMD/op paths in cpu.
  create mode 100644 ggml/src/qjl-quants-base.c
 
 diff --git a/ggml/src/CMakeLists.txt b/ggml/src/CMakeLists.txt
-index e3d37615e..ff307a527 100644
+index 332c9a983..13a87abe2 100644
 --- a/ggml/src/CMakeLists.txt
 +++ b/ggml/src/CMakeLists.txt
 @@ -200,6 +200,9 @@ add_library(ggml-base
@@ -37,7 +37,7 @@ index e3d37615e..ff307a527 100644
  # icx/icpx default to -fp-model=fast, which contracts and reassociates the reference quantizers, so their output
  # depends on the compiler; keep ggml-base IEEE-exact so the CPU reference matches gcc/clang builds
 diff --git a/ggml/src/ggml-cpu/CMakeLists.txt b/ggml/src/ggml-cpu/CMakeLists.txt
-index 9aefcba18..1ebfb3a1f 100644
+index b06d85c61..41362f21e 100644
 --- a/ggml/src/ggml-cpu/CMakeLists.txt
 +++ b/ggml/src/ggml-cpu/CMakeLists.txt
 @@ -57,7 +57,10 @@ function(ggml_add_cpu_backend_variant_impl tag_name)

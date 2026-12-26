@@ -68,8 +68,10 @@ func rendererForName(name string) Renderer {
 	case "qwen3-vl-thinking":
 		renderer := &Qwen3VLRenderer{isThinking: true, useImgTags: RenderImgTags}
 		return renderer
-	case "qwen3.5", "tev1", "d3", "nimble", "kev", "pplx-decider":
+	case "qwen3.5", "tev1", "d3", "nimble", "kev", "pplx-decider", "qwen4", "qwen4exp":
 		// System One / gallery decision tags reuse the Qwen3.5 chat template for Rows scoring.
+		// qwen4 / qwen4exp (Swift-Qwen4 QUASAR GGUF) share the same chatml framing until a
+		// dedicated qwen4 renderer lands.
 		renderer := &Qwen35Renderer{isThinking: true, emitEmptyThinkOnNoThink: true, useImgTags: RenderImgTags}
 		return renderer
 	case "qwen3.8":

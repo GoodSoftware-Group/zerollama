@@ -8,7 +8,7 @@ Subject: [PATCH] win: exit instead of abort
  1 file changed, 6 insertions(+), 1 deletion(-)
 
 diff --git a/ggml/src/ggml.c b/ggml/src/ggml.c
-index 7da6637bd..326ce5f1e 100644
+index 9ff564a2c..b97812c82 100644
 --- a/ggml/src/ggml.c
 +++ b/ggml/src/ggml.c
 @@ -270,8 +270,13 @@ void ggml_abort(const char * file, int line, const char * fmt, ...) {

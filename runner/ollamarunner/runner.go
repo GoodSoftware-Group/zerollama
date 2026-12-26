@@ -716,7 +716,7 @@ func (s *Server) forwardBatch(pendingBatch batchState) (nextBatch batchState, er
 			seq.mtpIBatch0 = -1
 		}
 
-		batchSize := s.batchSize
+		batchSize := PrefillBatchCap(s.batchSize)
 
 		for i, inp := range seq.inputs {
 			// If we are required to put following inputs into a single batch then extend the
@@ -953,6 +953,17 @@ func (s *Server) computeBatch(activeBatch batchState) {
 
 	outputs := activeBatch.modelOutput.Floats()
 	t := time.Now()
+
+	// Heat relief: after a prefill chunk, idle before the next so GPU duty cycle
+	// drops while the prompt is still in progress. Decode stays immediate.
+	if phase == "prefill" {
+		thermalNotePrefill()
+		if gap := PrefillGap(); gap > 0 {
+			time.Sleep(gap)
+		}
+	} else {
+		thermalNoteDecode()
+	}
 
 	logutil.Trace("computeBatch: logits ready", "batchID", activeBatch.id)
 

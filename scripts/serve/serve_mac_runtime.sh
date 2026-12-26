@@ -6,7 +6,7 @@
 # apple_silicon.yaml sets llama_backend: inprocess when autoconfig picks darwin.
 #
 # Prerequisite:
-#   LLAMA_CPP_ROOT=../llama.cpp ./scripts/build/build_llama_server.sh
+#   ./scripts/build/build_llama_server.sh   # writes vendor/llama-cpp-<pin>/build/bin/
 #
 # Usage:
 #   export M3_LLAMA_MODEL=/path/to/text-only.gguf   # optional
@@ -18,25 +18,32 @@
 #   ZEROLLAMA_BIN          — override zerollama binary (repo ./zerollama, then PATH)
 #   MACOS_RT_LOG           — Python runtime log (default /tmp/macos-runtime.log)
 #   MACOS_GO_LOG           — zerollama serve log (default /tmp/macos-go.log)
+#   LLAMA_CPP_ROOT / LLAMA_SERVER_BIN — optional overrides; default is vendor pin
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=scripts/runtime/macos_runtime_serve_lib.sh
 source "${ROOT}/scripts/runtime/macos_runtime_serve_lib.sh"
 
-LLAMA_CPP_ROOT="${LLAMA_CPP_ROOT:-${ROOT}/../llama.cpp}"
-export LLAMA_CPP_LIB="${LLAMA_CPP_LIB:-${LLAMA_CPP_ROOT}/build/bin/libllama.dylib}"
-export LLAMA_SERVER_BIN="${LLAMA_SERVER_BIN:-${LLAMA_CPP_ROOT}/build/bin/llama-server}"
+# Prefer vendor/llama-cpp-<pin> (same order as Go UnifiedLlamaCppRoot). Do not require
+# operators to export LLAMA_SERVER_BIN when the pin build is present.
+macos_export_llama_cpp_paths
 export ZEROLLAMA_RUNTIME="${ZEROLLAMA_RUNTIME:-1}"
 export ZEROLLAMA_AUTO_CONFIG="${ZEROLLAMA_AUTO_CONFIG:-1}"
 export OLLAMA_NO_CLOUD="${OLLAMA_NO_CLOUD:-true}"
 unset ZEROLLAMA_RUNTIME_LLAMA_BACKEND
 unset ZEROLLAMA_RUNTIME_EMBED
 
-if [[ ! -f "${LLAMA_CPP_LIB}" ]]; then
-  echo "Missing ${LLAMA_CPP_LIB}; run: LLAMA_CPP_ROOT=../llama.cpp ./scripts/build/build_llama_server.sh" >&2
+if [[ -z "${LLAMA_CPP_LIB:-}" || ! -f "${LLAMA_CPP_LIB}" ]]; then
+  echo "Missing libllama under ${LLAMA_CPP_ROOT:-unknown}; run: ./scripts/build/build_llama_server.sh" >&2
   exit 1
 fi
+if [[ -z "${LLAMA_SERVER_BIN:-}" || ! -x "${LLAMA_SERVER_BIN}" ]]; then
+  echo "Missing llama-server under ${LLAMA_CPP_ROOT:-unknown}; run: ./scripts/build/build_llama_server.sh" >&2
+  exit 1
+fi
+echo ">>> LLAMA_CPP_ROOT=${LLAMA_CPP_ROOT}" >&2
+echo ">>> LLAMA_SERVER_BIN=${LLAMA_SERVER_BIN}" >&2
 
 macos_runtime_urls
 _model="${M3_LLAMA_MODEL:-${LLAMA_MODEL:-}}"
