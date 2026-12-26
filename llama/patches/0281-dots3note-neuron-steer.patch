@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 21:10:00 -0800
+Subject: [PATCH] dots3note: dense, routed, and shared neuron steer
+
+Add the residual on a dense lead down, after the router weight on a routed
+layer, and on the ungated shared down. MTP tensors stay unhooked. The live
+map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3141,3 +3141,4 @@
+              arch == LLM_ARCH_MIMO2 ||
+-             arch == LLM_ARCH_KIMI_LINEAR)) {
++             arch == LLM_ARCH_KIMI_LINEAR ||
++             arch == LLM_ARCH_DOTS3NOTE)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/dots3note.cpp b/src/models/dots3note.cpp
+--- a/src/models/dots3note.cpp
++++ b/src/models/dots3note.cpp
+@@ -422,3 +422,4 @@
+                 NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         } else {
+@@ -438,4 +439,5 @@
+                 model.layers[il].ffn_up_exps_s,
+                 model.layers[il].ffn_gate_exps_s,
+-                model.layers[il].ffn_down_exps_s);
++                model.layers[il].ffn_down_exps_s,
++                nullptr, nullptr, 1e-5f, true);
+             cb(moe_out, "ffn_moe_out", il);
+@@ -450,3 +450,4 @@
+             cb(ffn_shexp, "ffn_shexp", il);
++            ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+ 
+             cur = ggml_add(ctx0, moe_out, ffn_shexp);

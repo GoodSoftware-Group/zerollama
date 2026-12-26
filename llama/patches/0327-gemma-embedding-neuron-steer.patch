@@ -1,0 +1,17 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 14:30:00 -0800
+Subject: [PATCH] gemma-embedding: dense neuron steer
+
+Add the residual after the feed-forward and before the post-norm on gemma-embedding.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/models/gemma-embedding.cpp b/src/models/gemma-embedding.cpp
+--- a/src/models/gemma-embedding.cpp
++++ b/src/models/gemma-embedding.cpp
+@@ -148,3 +148,5 @@
+         }
+ 
++        cur = build_neuron_residual(cur, il);
++
+         cur = build_norm(cur, model.layers[il].ffn_post_norm, NULL, LLM_NORM_RMS, -1);

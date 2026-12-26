@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 21:21:00 -0800
+Subject: [PATCH] step35: dense, routed, and shared neuron steer
+
+Add the residual on a dense down, after the router weight on a routed layer,
+and on the ungated shared down. The MTP block stays unhooked. The live map
+is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3144,3 +3144,4 @@
+              arch == LLM_ARCH_MINIMAX_M3 ||
+-             arch == LLM_ARCH_MISTRAL_LARGE4)) {
++             arch == LLM_ARCH_MISTRAL_LARGE4 ||
++             arch == LLM_ARCH_STEP35)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/step35.cpp b/src/models/step35.cpp
+--- a/src/models/step35.cpp
++++ b/src/models/step35.cpp
+@@ -295,3 +295,4 @@
+                     LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         } else {
+@@ -308,4 +309,5 @@
+                     hparams.expert_weights_scale,
+                     (llama_expert_gating_func_type) hparams.expert_gating_func,
+-                    il);
++                    il,
++                    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+             cb(moe_out, "ffn_moe_out", il);
+@@ -320,3 +320,4 @@
+             cb(sh_out, "ffn_shared_out", il);
++            sh_out = build_neuron_shared_residual(sh_out, nullptr, il);
+ 
+             cur = ggml_add(ctx0, moe_out, sh_out);

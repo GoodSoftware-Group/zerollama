@@ -1,0 +1,310 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Wed, 25 Nov 2026 00:00:00 -0800
+Subject: [PATCH] neuron: mul mode scales pre-down activation (dense + MoE)
+
+mode=mul scales the live post-activation tensor immediately before the
+down projection. Dense uses one F32[n_ff] factor vector per layer
+(default ones — never zeros). MoE uses a F32[n_ff, n_expert] table of
+ones, with up to 8 (expert, channel, factor) slots applied before
+Rows(ids). Gemma 3n's inlined GeGLU gets the same dense scale before
+ffn_down. Depends on residual steer from 0187–0193. Not applied to
+vendor/; rebuild llama-server to enable mul on the subprocess path.
+---
+ src/llama-neuron-steer.h |  70 +++++++++++++++++
+ src/llama-graph.h        |  45 +++++++++++
+ src/llama-graph.cpp      | 155 +++++++++++++++++++++++++++++++++++++
+ src/models/gemma3n.cpp   |   3 +
+ 4 files changed, 273 insertions(+)
+
+diff --git a/src/llama-neuron-steer.h b/src/llama-neuron-steer.h
+--- a/src/llama-neuron-steer.h
++++ b/src/llama-neuron-steer.h
+@@ -14,6 +14,15 @@ struct llama_neuron_steer {
+     std::vector<std::vector<float>> expert_tables;
+     std::vector<int32_t>            expert_counts;
+     std::vector<std::vector<float>> shared;
++
++    // Dense mul: per-layer F32[n_ff] factors (empty → ones at set_input time).
++    int32_t n_ff = 0;
++    std::vector<std::vector<float>> mul_dense;
++
++    // MoE mul: up to 8 (expert, channel, factor) triples per layer.
++    static constexpr int MUL_MOE_SLOTS = 8;
++    struct mul_moe_slot { int32_t expert; int32_t channel; float factor; };
++    std::vector<std::vector<mul_moe_slot>> mul_moe;
+ 
+     void clear() {
+         for (auto & l : layers) {
+@@ -24,6 +34,12 @@ struct llama_neuron_steer {
+         for (auto & l : shared) {
+             l.clear();
+         }
++        for (auto & l : mul_dense) {
++            l.clear();
++        }
++        for (auto & l : mul_moe) {
++            l.clear();
++        }
+     }
+ 
+     void ensure(int32_t n_layer, int32_t n_embd_in) {
+@@ -38,6 +54,12 @@ struct llama_neuron_steer {
+         if ((int32_t) shared.size() != n_layer) {
+             shared.assign((size_t) n_layer, {});
+         }
++        if ((int32_t) mul_dense.size() != n_layer) {
++            mul_dense.assign((size_t) n_layer, {});
++        }
++        if ((int32_t) mul_moe.size() != n_layer) {
++            mul_moe.assign((size_t) n_layer, {});
++        }
+     }
+ 
+     void set(int32_t il, const float * data, int32_t n) {
+@@ -105,5 +127,50 @@ struct llama_neuron_steer {
+             return nullptr;
+         }
+         return shared[(size_t) il].data();
++    }
++
++    void set_mul_dense(int32_t il, const float * data, int32_t n) {
++        if (il < 0 || il >= (int32_t) mul_dense.size() || data == nullptr || n <= 0) {
++            return;
++        }
++        n_ff = n;
++        mul_dense[(size_t) il].assign(data, data + n);
++    }
++
++    const float * get_mul_dense(int32_t il, int32_t * n_ff_out) const {
++        if (n_ff_out) {
++            *n_ff_out = 0;
++        }
++        if (il < 0 || il >= (int32_t) mul_dense.size() || mul_dense[(size_t) il].empty()) {
++            return nullptr;
++        }
++        if (n_ff_out) {
++            *n_ff_out = (int32_t) mul_dense[(size_t) il].size();
++        }
++        return mul_dense[(size_t) il].data();
++    }
++
++    void set_mul_moe(int32_t il, int32_t expert, int32_t channel, float factor) {
++        if (il < 0 || il >= (int32_t) mul_moe.size()) {
++            return;
++        }
++        auto & slots = mul_moe[(size_t) il];
++        for (auto & s : slots) {
++            if (s.expert == expert && s.channel == channel) {
++                s.factor *= factor;
++                return;
++            }
++        }
++        if ((int) slots.size() >= MUL_MOE_SLOTS) {
++            return;
++        }
++        slots.push_back({expert, channel, factor});
++    }
++
++    const std::vector<mul_moe_slot> * get_mul_moe(int32_t il) const {
++        if (il < 0 || il >= (int32_t) mul_moe.size() || mul_moe[(size_t) il].empty()) {
++            return nullptr;
++        }
++        return &mul_moe[(size_t) il];
+     }
+ };
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+--- a/src/llama-graph.h
++++ b/src/llama-graph.h
+@@ -883,4 +883,37 @@ public:
+     const llama_neuron_steer * steer = nullptr;
+ };
+ 
++// Dense pre-down mul factors. Empty host state → ones (identity), never zeros.
++class llm_graph_input_neuron_mul : public llm_graph_input_i {
++public:
++    llm_graph_input_neuron_mul(int64_t n_ff, int il, const llama_neuron_steer * steer)
++        : n_ff(n_ff), il(il), steer(steer) {}
++    virtual ~llm_graph_input_neuron_mul() = default;
++
++    void set_input(const llama_ubatch * ubatch) override;
++    bool can_reuse(const llm_graph_params & params) override;
++
++    ggml_tensor * fac = nullptr;
++    const int64_t n_ff;
++    const int     il;
++    const llama_neuron_steer * steer = nullptr;
++};
++
++// MoE pre-down mul table [n_ff, n_expert]; empty host state → ones.
++class llm_graph_input_neuron_mul_moe : public llm_graph_input_i {
++public:
++    llm_graph_input_neuron_mul_moe(int64_t n_ff, int64_t n_expert, int il, const llama_neuron_steer * steer)
++        : n_ff(n_ff), n_expert(n_expert), il(il), steer(steer) {}
++    virtual ~llm_graph_input_neuron_mul_moe() = default;
++
++    void set_input(const llama_ubatch * ubatch) override;
++    bool can_reuse(const llm_graph_params & params) override;
++
++    ggml_tensor * table = nullptr;
++    const int64_t n_ff;
++    const int64_t n_expert;
++    const int     il;
++    const llama_neuron_steer * steer = nullptr;
++};
++
+ class llm_graph_input_sampling : public llm_graph_input_i {
+@@ -1261,6 +1261,17 @@ public:
+     ggml_tensor * build_neuron_shared_residual(
+              ggml_tensor * cur,
+              ggml_tensor * gate,
+                      int   il) const;
++
++    // Scale pre-down activation by per-channel mul factors (default ones).
++    ggml_tensor * build_neuron_mul(
++             ggml_tensor * cur,
++                     int   il) const;
++
++    // Scale MoE pre-down activation via Rows(ones-or-slots, ids).
++    ggml_tensor * build_neuron_mul_moe(
++             ggml_tensor * cur,
++             ggml_tensor * ids,
++                     int   il) const;
+ 
+     // apply the activation-side transform of a Hadamard-folded weight, if any
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -1847,6 +1847,96 @@ ggml_tensor * llm_graph_context::build_neuron_residual(
+ 
+     return ggml_add(ctx0, cur, vec);
+ }
++
++void llm_graph_input_neuron_mul::set_input(const llama_ubatch * ubatch) {
++    GGML_UNUSED(ubatch);
++    if (fac == nullptr) {
++        return;
++    }
++    std::vector<float> ones((size_t) n_ff, 1.0f);
++    const float * src = ones.data();
++    if (steer != nullptr) {
++        int32_t got = 0;
++        if (const float * v = steer->get_mul_dense(il, &got)) {
++            if (got == (int32_t) n_ff) {
++                src = v;
++            }
++        }
++    }
++    ggml_backend_tensor_set(fac, src, 0, (size_t) n_ff * sizeof(float));
++}
++
++bool llm_graph_input_neuron_mul::can_reuse(const llm_graph_params & params) {
++    GGML_UNUSED(params);
++    return fac != nullptr && fac->ne[0] == n_ff;
++}
++
++ggml_tensor * llm_graph_context::build_neuron_mul(
++         ggml_tensor * cur,
++                 int   il) const {
++    const int64_t n_ff_cur = cur->ne[0];
++    auto inp = std::make_unique<llm_graph_input_neuron_mul>(n_ff_cur, il, neuron_steer);
++
++    ggml_tensor * fac = ggml_new_tensor_1d(ctx0, GGML_TYPE_F32, n_ff_cur);
++    ggml_set_input(fac);
++    ggml_set_name(fac, ("neuron_mul_" + std::to_string(il)).c_str());
++    inp->fac = fac;
++    cb(fac, "neuron_mul", il);
++
++    res->add_input(std::move(inp));
++
++    return ggml_mul(ctx0, cur, fac);
++}
++
++void llm_graph_input_neuron_mul_moe::set_input(const llama_ubatch * ubatch) {
++    GGML_UNUSED(ubatch);
++    if (table == nullptr) {
++        return;
++    }
++    const size_t n = (size_t) n_ff * (size_t) n_expert;
++    std::vector<float> ones(n, 1.0f);
++    if (steer != nullptr) {
++        if (const auto * slots = steer->get_mul_moe(il)) {
++            for (const auto & s : *slots) {
++                if (s.expert < 0 || s.expert >= (int32_t) n_expert) {
++                    continue;
++                }
++                if (s.channel < 0 || s.channel >= (int32_t) n_ff) {
++                    continue;
++                }
++                ones[(size_t) s.expert * (size_t) n_ff + (size_t) s.channel] *= s.factor;
++            }
++        }
++    }
++    ggml_backend_tensor_set(table, ones.data(), 0, n * sizeof(float));
++}
++
++bool llm_graph_input_neuron_mul_moe::can_reuse(const llm_graph_params & params) {
++    GGML_UNUSED(params);
++    return table != nullptr && table->ne[0] == n_ff && table->ne[1] == n_expert;
++}
++
++ggml_tensor * llm_graph_context::build_neuron_mul_moe(
++         ggml_tensor * cur,
++         ggml_tensor * ids,
++                 int   il) const {
++    // cur: [n_ff, n_expert_used, n_tokens]; ids selects expert ids into a
++    // [n_ff, n_expert] ones-or-slots table.
++    const int64_t n_ff_cur = cur->ne[0];
++    const int64_t n_expert = model.hparams.n_expert > 0 ? model.hparams.n_expert : 1;
++    auto inp = std::make_unique<llm_graph_input_neuron_mul_moe>(n_ff_cur, n_expert, il, neuron_steer);
++
++    ggml_tensor * tab = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, n_ff_cur, n_expert);
++    ggml_set_input(tab);
++    ggml_set_name(tab, ("neuron_mul_moe_" + std::to_string(il)).c_str());
++    inp->table = tab;
++    cb(tab, "neuron_mul_moe", il);
++
++    res->add_input(std::move(inp));
++
++    ggml_tensor * scale = ggml_get_rows(ctx0, tab, ids);
++    return ggml_mul(ctx0, cur, scale);
++}
+ 
+ class llm_graph_input_neuron_moe : public llm_graph_input_i {
+ public:
+@@ -2543,6 +2657,11 @@ ggml_tensor * llm_graph_context::build_ffn(
+         cb(cur, "ffn_gate_par", il);
+     }
+ 
++    // Neuron mul: scale pre-down activation (identity when unset).
++    if (il >= 0 && neuron_steer != nullptr) {
++        cur = build_neuron_mul(cur, il);
++    }
++
+     if (down) {
+         cur = build_lora_mm(down, cur);
+         if (arch == LLM_ARCH_GLM4 || arch == LLM_ARCH_GLM4_MOE || arch == LLM_ARCH_JAIS2) {
+@@ -2973,6 +3092,11 @@ ggml_tensor * llm_graph_context::build_moe_ffn(
+             cur = amax_src1.res;
+         }
+ 
++        // Neuron mul on expert activation before down (match selected expert id).
++        if (il >= 0 && neuron_steer != nullptr && ids != nullptr) {
++            cur = build_neuron_mul_moe(cur, ids, il);
++        }
++
+         ggml_tensor * experts = build_lora_mm_id(down_exps, cur, ids, down_exps_s, mm_ids, cached); // [n_embd, n_expert_used, n_tokens]
+         //ggml_prec_set_src(experts, GGML_PREC_BF16, 1); // (see TODO above)
+         cb(experts, "ffn_moe_down", il);
+diff --git a/src/models/gemma3n.cpp b/src/models/gemma3n.cpp
+--- a/src/models/gemma3n.cpp
++++ b/src/models/gemma3n.cpp
+@@ -217,6 +217,8 @@
+             gate_proj = ggml_gelu(ctx0, gate_proj);
+ 
+             cur = ggml_mul(ctx0, up_proj, gate_proj);
++            // Neuron mul: scale pre-down GeGLU activation (ones when unset).
++            cur = build_neuron_mul(cur, il);
+             cur = build_lora_mm(model.layers[il].ffn_down, cur);
+             cb(cur, "ffn_out", il);
+ 

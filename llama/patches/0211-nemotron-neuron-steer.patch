@@ -1,0 +1,18 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Thu, 26 Nov 2026 20:47:00 -0800
+Subject: [PATCH] nemotron: dense FFN neuron steer
+
+Add the residual on the ReLU-squared down output before the residual
+add. Every layer has a down. The live map is this llama.cpp graph.
+---
+diff --git a/src/models/nemotron.cpp b/src/models/nemotron.cpp
+--- a/src/models/nemotron.cpp
++++ b/src/models/nemotron.cpp
+@@ -115,5 +115,6 @@
+                 model.layers[il].ffn_down, model.layers[il].ffn_down_b, NULL,
+                 NULL,
+                 LLM_FFN_RELU_SQR, LLM_FFN_SEQ, il);
++        cur = build_neuron_residual(cur, il);
+ 
+         cur = ggml_add(ctx0, cur, ffn_inp);

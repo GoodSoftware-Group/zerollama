@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Thu, 26 Nov 2026 16:43:00 -0800
+Subject: [PATCH] mistral3: dense text FFN neuron steer
+
+Add build_neuron_residual on the dense SwiGLU down output before the
+residual add. The vision tower and the ada conditioning MLP are not
+addresses. The live map uses the Go engine.
+---
+diff --git a/src/models/mistral3.cpp b/src/models/mistral3.cpp
+--- a/src/models/mistral3.cpp
++++ b/src/models/mistral3.cpp
+@@ -231,5 +231,7 @@
+                     NULL,
+                     LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++
++            cur = build_neuron_residual(cur, il);
+         } else {
+             // MoE branch

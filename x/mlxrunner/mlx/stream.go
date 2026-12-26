@@ -1,9 +1,23 @@
 package mlx
 
 // #include "generated.h"
+// #include <stdint.h>
+// #include <pthread.h>
+// static uint64_t zerollama_tid(void) {
+// #if defined(__APPLE__)
+//   uint64_t tid = 0;
+//   pthread_threadid_np(NULL, &tid);
+//   return tid;
+// #else
+//   return (uint64_t)pthread_self();
+// #endif
+// }
 import "C"
 
-import "log/slog"
+import (
+	"log/slog"
+	"sync"
+)
 
 type Device struct {
 	ctx C.mlx_device
@@ -19,13 +33,16 @@ func (d Device) LogValue() slog.Value {
 var (
 	defaultDevice    Device
 	defaultDeviceSet bool
-	defaultStream    Stream
-	defaultStreamSet bool
+	// threadStreams holds one MLX stream per OS thread. A stream created on
+	// one thread is not visible on another; caching a single process-wide
+	// stream makes the next goroutine's eval fail with "no Stream in current
+	// thread".
+	threadStreams sync.Map
 )
 
 func resetDefaultStreamCache() {
 	defaultDeviceSet = false
-	defaultStreamSet = false
+	threadStreams = sync.Map{}
 }
 
 func DefaultDevice() Device {
@@ -68,12 +85,16 @@ func (s Stream) LogValue() slog.Value {
 }
 
 func DefaultStream() Stream {
-	if !defaultStreamSet {
-		s := mlxCheck(C.mlx_stream_new())
-		mlxCheck(C.mlx_get_default_stream(&s, DefaultDevice().ctx))
-		defaultStream = Stream{s}
-		defaultStreamSet = true
+	tid := uintptr(C.zerollama_tid())
+	if v, ok := threadStreams.Load(tid); ok {
+		return v.(Stream)
 	}
-
-	return defaultStream
+	s := mlxCheck(C.mlx_stream_new())
+	mlxCheck(C.mlx_get_default_stream(&s, DefaultDevice().ctx))
+	stream := Stream{s}
+	if prev, loaded := threadStreams.LoadOrStore(tid, stream); loaded {
+		freeStream(s)
+		return prev.(Stream)
+	}
+	return stream
 }

@@ -82,6 +82,14 @@ type Scheduler struct {
 	activeLoadingKey string // schedulerModelKey for activeLoading; avoids killing same-model load probes
 	loaded           map[string]*runnerRef
 
+	// modelClosing is set while an unload is parking that model's session.
+	// A retry must wait for the write. Starting a second process now
+	// prefills the session the unload is still saving, and the client
+	// times out before that prefill finishes.
+	modelClosing map[string]chan struct{}
+	// modelCloseWaiters counts requests blocked in waitModelClose.
+	modelCloseWaiters atomic.Int32
+
 	loadFn          func(req *LlmRequest, systemInfo ml.SystemInfo, gpus []ml.DeviceInfo, requireFull bool) bool
 	newServerFn     func(systemInfo ml.SystemInfo, gpus []ml.DeviceInfo, model string, f *ggml.GGML, adapters []string, projectors []string, opts api.Options, numParallel int, config llm.LlamaServerConfig) (llm.LlamaServer, error)
 	getGpuFn        func(ctx context.Context, runners []ml.FilteredRunnerDiscovery) []ml.DeviceInfo
@@ -250,6 +258,28 @@ func (s *Scheduler) GetRunner(c context.Context, m *Model, opts api.Options, ses
 	}
 	req.contextShift = runnerContextShift(req)
 
+	// A pause stops new loads (eviction, training, runtime backlog). The
+	// gemma session that just finished is already resident. Waiting here
+	// until the client goes silent is the empty Hermes reply: no
+	// runner_ready, then the retry cold-prefills.
+	key := schedulerModelKey(req.model)
+	s.loadedMu.Lock()
+	runner := s.loaded[key]
+	s.loadedMu.Unlock()
+	if runner != nil && runner.subprocessExited() {
+		// The map still names this process after it has been reaped.
+		// Tokenize then dials a closed port (connection refused) and the
+		// retry never reaches the parked prefix.
+		schedLogInfo("GetRunner dropping exited runner", req, schedRunnerAttrs(runner)...)
+		s.scheduleExpiredRunner(runner)
+	} else if runner != nil && !runner.needsReload(c, req) {
+		attrs := s.schedSnapshot()
+		attrs = append(attrs, schedRunnerAttrs(runner)...)
+		schedLogInfo("GetRunner fast path (already loaded)", req, attrs...)
+		req.useLoadedRunner(runner, s.finishedReqCh)
+		return req.successCh, req.errCh, 0
+	}
+
 	for s.loadsPaused.Load() {
 		select {
 		case <-c.Done():
@@ -258,12 +288,22 @@ func (s *Scheduler) GetRunner(c context.Context, m *Model, opts api.Options, ses
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-
-	key := schedulerModelKey(req.model)
+	// The resident process may already be out of the map and inside
+	// closeLlamaServer, quantizing the session. Queueing a load here starts
+	// a second process that does not see the file and prefills every token.
+	if c != nil {
+		if err := s.waitModelClose(c, key); err != nil {
+			req.errCh <- err
+			return req.successCh, req.errCh, 0
+		}
+	}
 	s.loadedMu.Lock()
-	runner := s.loaded[key]
+	runner = s.loaded[key]
 	s.loadedMu.Unlock()
-	if runner != nil && !runner.needsReload(c, req) {
+	if runner != nil && runner.subprocessExited() {
+		schedLogInfo("GetRunner dropping exited runner", req, schedRunnerAttrs(runner)...)
+		s.scheduleExpiredRunner(runner)
+	} else if runner != nil && !runner.needsReload(c, req) {
 		attrs := s.schedSnapshot()
 		attrs = append(attrs, schedRunnerAttrs(runner)...)
 		schedLogInfo("GetRunner fast path (already loaded)", req, attrs...)
@@ -378,6 +418,87 @@ func (s *Scheduler) processFinishedRequest(finished *LlmRequest) {
 	runner.refMu.Unlock()
 }
 
+// trackModelCloseLocked records an unload of key. loadedMu must be held.
+// The channel is nil when this caller does not own the wait: another
+// unload is already parking that model, and only that unload may wake
+// the retries.
+func (s *Scheduler) trackModelCloseLocked(key string) (chan struct{}, bool) {
+	if s == nil || key == "" {
+		return nil, false
+	}
+	if s.modelClosing == nil {
+		s.modelClosing = make(map[string]chan struct{})
+	}
+	if _, ok := s.modelClosing[key]; ok {
+		return nil, false
+	}
+	ch := make(chan struct{})
+	s.modelClosing[key] = ch
+	return ch, true
+}
+
+// finishModelClose wakes retries blocked in GetRunner. The runner is either
+// back in the map or the park file is on disk.
+func (s *Scheduler) finishModelClose(key string, ch chan struct{}) {
+	if s == nil || key == "" || ch == nil {
+		return
+	}
+	s.loadedMu.Lock()
+	if s.modelClosing[key] == ch {
+		delete(s.modelClosing, key)
+	}
+	s.loadedMu.Unlock()
+	select {
+	case <-ch:
+	default:
+		close(ch)
+	}
+}
+
+// modelClosePending reports that key is being unloaded and the park write
+// has not finished. A load started in that window does not see the file
+// and prefills the session from token 0.
+func (s *Scheduler) modelClosePending(key string) bool {
+	if s == nil || key == "" {
+		return false
+	}
+	s.loadedMu.Lock()
+	defer s.loadedMu.Unlock()
+	if s.modelClosing == nil {
+		return false
+	}
+	_, ok := s.modelClosing[key]
+	return ok
+}
+
+// waitModelClose blocks until an in-flight unload of key has finished
+// parking. A load started before that write does not see the file.
+func (s *Scheduler) waitModelClose(ctx context.Context, key string) error {
+	if s == nil || key == "" {
+		return nil
+	}
+	for {
+		s.loadedMu.Lock()
+		ch := s.modelClosing[key]
+		s.loadedMu.Unlock()
+		if ch == nil {
+			return nil
+		}
+		if ctx == nil {
+			<-ch
+			continue
+		}
+		s.modelCloseWaiters.Add(1)
+		select {
+		case <-ctx.Done():
+			s.modelCloseWaiters.Add(-1)
+			return ctx.Err()
+		case <-ch:
+			s.modelCloseWaiters.Add(-1)
+		}
+	}
+}
+
 func (s *Scheduler) processExpiredRunner(runner *runnerRef) {
 	schedLogDebug("expiredCh: unload requested", nil, schedRunnerAttrs(runner)...)
 
@@ -424,13 +545,38 @@ func (s *Scheduler) processExpiredRunner(runner *runnerRef) {
 		runnersSnapshot = append(runnersSnapshot, r)
 	}
 	delete(s.loaded, modelKey)
+	closeDone, _ := s.trackModelCloseLocked(modelKey)
 	digests := append([]string(nil), runner.blobDigests...)
 	runner.refMu.Unlock()
 	s.loadedMu.Unlock()
 
+	releaseClose := true
+	defer func() {
+		if releaseClose {
+			s.finishModelClose(modelKey, closeDone)
+		}
+	}()
+
 	// Baseline GPU query + Close must run outside loadedMu/refMu.
 	finished := s.waitForVRAMRecovery(runner, runnersSnapshot)
 	runner.refMu.Lock()
+	// A request took this runner while VRAM was settling. Closing now kills
+	// the process under that request; its handler sees runner_ready and then
+	// an immediate empty failure, and the retry loads from scratch.
+	if runner.refCount > 0 {
+		runner.refMu.Unlock()
+		s.loadedMu.Lock()
+		if s.loaded[modelKey] == nil {
+			s.loaded[modelKey] = runner
+		}
+		s.loadedMu.Unlock()
+		// The runner is back in the map before waiters wake, so the retry
+		// takes this process instead of loading a second one.
+		s.finishModelClose(modelKey, closeDone)
+		releaseClose = false
+		schedLogInfo("unload skipped; runner acquired while VRAM settled", nil, schedRunnerAttrs(runner)...)
+		return
+	}
 	llama := runner.detachServer()
 	runner.refMu.Unlock()
 	closeLlamaServer(llama)
@@ -653,6 +799,15 @@ func (s *Scheduler) processOnePending(ctx context.Context) {
 		s.loadedMu.Unlock()
 		maxRunners = s.effectiveMaxRunners(ctx, pending, runnersSnapshot, maxRunners, loadedCount)
 
+		if runner != nil && runner.subprocessExited() {
+			// Same dead process the fast path dropped. Using it here
+			// tokenizes against a closed port and the client gives up
+			// before a new load can install the park.
+			schedLogInfo("loaded runner already exited; unloading before retry", pending, schedRunnerAttrs(runner)...)
+			s.scheduleExpiredRunner(runner)
+			s.requeueAfter(pending, 50*time.Millisecond)
+			return
+		}
 		if runner != nil {
 			if runner.needsReload(ctx, pending) {
 				// The load goroutine owns the process until loadDone. refCount is
@@ -681,12 +836,33 @@ func (s *Scheduler) processOnePending(ctx context.Context) {
 		} else if otherMLX != nil {
 			// Darwin default: one MLX at a time — free-memory probes often look
 			// fine while dual large MLX still jetsam (SIGKILL) mid-turn.
+			// A lower-class request does not get to spend that kill on a peer
+			// that is still inside its keep-alive. The KV would die with the
+			// process, and the agent turn that comes back seconds later prefills
+			// the whole prompt again.
+			if s.deferMLXExclusiveEvict(pending, otherMLX) {
+				if pending.schedAttempts <= 2 {
+					schedLogInfo("mlx exclusive: resident peer kept; lower-class request waits", pending, schedRunnerAttrs(otherMLX)...)
+				} else {
+					schedLogDebug("mlx exclusive: resident peer kept; lower-class request waits", pending, schedRunnerAttrs(otherMLX)...)
+				}
+				s.requeueAfter(pending, 2*time.Second)
+				return
+			}
 			schedLogInfo("mlx exclusive: evicting peer MLX before load", pending, schedRunnerAttrs(otherMLX)...)
 			runnerToExpire = otherMLX
 		} else if maxRunners > 0 && loadedCount >= int(maxRunners) {
 			schedLogInfo("max loaded models, picking eviction victim", pending, "max_runners", maxRunners, "loaded_count", loadedCount)
 			runnerToExpire = s.findRunnerToUnload()
 		} else {
+			// processExpiredRunner drops the map entry before it parks.
+			// This request was already queued, so it does not pass through
+			// GetRunner's wait. Starting the load here misses the file.
+			if s.modelClosePending(pendingKey) {
+				schedLogInfo("load waits until unload parks", pending)
+				s.requeueAfter(pending, 50*time.Millisecond)
+				return
+			}
 			// Training sets loadsPaused before a queued request reaches load().
 			// Requeue instead of starting a runner beside the training job.
 			if s.loadsPaused.Load() {
@@ -888,6 +1064,13 @@ func (pending *LlmRequest) useLoadedRunner(runner *runnerRef, finished chan *Llm
 		pending.errCh <- err
 		return
 	}
+	// The client already left. Handing the runner out starts the finish
+	// path immediately, and a zero keep-alive then unloads it before the
+	// handler can tokenize. The next retry finds nothing and cold-prefills.
+	if err := pending.ctx.Err(); err != nil {
+		pending.errCh <- err
+		return
+	}
 	runner.refMu.Lock()
 	defer runner.refMu.Unlock()
 	if runner.loading || runner.llama == nil {
@@ -1084,7 +1267,11 @@ func (s *Scheduler) load(req *LlmRequest, systemInfo ml.SystemInfo, gpus []ml.De
 
 	schedLogDebug("calling llama.Load (fit/alloc/commit)", req, "gpu_count", len(gpus))
 	llamaLoadStart := time.Now()
-	gpuIDs, err := llama.Load(req.ctx, systemInfo, gpus, requireFull)
+	// Load is the weight materialize. WaitUntilRunning below already ignores
+	// a client drop when keep_alive is set. Load did not: the drop SIGKILLed
+	// the process, and the retry started it over and died at the same
+	// silence. The next request wants this process.
+	gpuIDs, err := llama.Load(loadContext(req), systemInfo, gpus, requireFull)
 	schedLogLoadPhase(req, "llama.Load returned", llamaLoadStart, "err", err, "need_evict", errors.Is(err, llm.ErrLoadRequiredFull))
 	if err != nil {
 		if errors.Is(err, llm.ErrLoadRequiredFull) {
@@ -1269,6 +1456,19 @@ iGPUScan:
 	return false
 }
 
+// loadContext is the context for weight materialize. A keep-alive load
+// outlives the client that started it so the retry finds the runner
+// instead of beginning another materialize.
+func loadContext(req *LlmRequest) context.Context {
+	if req == nil || req.ctx == nil {
+		return context.Background()
+	}
+	if req.sessionDuration != nil && req.sessionDuration.Duration > 0 {
+		return context.WithoutCancel(req.ctx)
+	}
+	return req.ctx
+}
+
 // waitUntilReady blocks until the runner finishes its initial load or ctx is canceled.
 func (runner *runnerRef) waitUntilReady(ctx context.Context) error {
 	for {
@@ -1281,6 +1481,9 @@ func (runner *runnerRef) waitUntilReady(ctx context.Context) error {
 		if !loading {
 			if llama == nil {
 				return errors.New("runner unavailable")
+			}
+			if runnerExited(llama) {
+				return errRunnerExited
 			}
 			return nil
 		}
@@ -1303,9 +1506,35 @@ func (runner *runnerRef) waitUntilReady(ctx context.Context) error {
 			if llama == nil || loading {
 				return errors.New("runner failed to load")
 			}
+			if runnerExited(llama) {
+				return errRunnerExited
+			}
 			return nil
 		}
 	}
+}
+
+// errRunnerExited is returned when the loaded subprocess has already been
+// reaped. Callers unload the map entry so the next attempt starts a process
+// that can install the parked session.
+var errRunnerExited = errors.New("mlx runner exited")
+
+// runnerExited reports that llama's subprocess has been reaped. Llama-server
+// backends do not implement the check and stay on the existing path.
+func runnerExited(llama llm.LlamaServer) bool {
+	ex, ok := llama.(interface{ Exited() bool })
+	return ok && ex.Exited()
+}
+
+// subprocessExited reports that this runner's process is already gone.
+func (runner *runnerRef) subprocessExited() bool {
+	if runner == nil {
+		return false
+	}
+	runner.refMu.Lock()
+	llama := runner.llama
+	runner.refMu.Unlock()
+	return runnerExited(llama)
 }
 
 func (s *Scheduler) updateFreeSpace(allGpus []ml.DeviceInfo) {
@@ -1407,6 +1636,28 @@ func closeLlamaServer(llama llm.LlamaServer) {
 	if llama == nil {
 		return
 	}
+	// MLX KV lives in the runner process. Write the session out before the
+	// kill so the next load of this model can resume instead of prefilling.
+	if p, ok := llama.(interface {
+		ParkKV(context.Context) error
+	}); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), mlxrunner.KVParkWait)
+		err := p.ParkKV(ctx)
+		cancel()
+		if err != nil {
+			slog.Warn("mlx kv park before unload failed", "error", err)
+		}
+	}
+	// A park that is still quantizing outlasts the HTTP wait. SIGTERM lets
+	// that job commit the file. Close() is a SIGKILL and would drop it.
+	if f, ok := llama.(interface {
+		CloseAfterJob(time.Duration) error
+	}); ok {
+		if err := f.CloseAfterJob(mlxrunner.KVParkWait); err != nil {
+			slog.Warn("mlx runner exit after park failed", "error", err)
+		}
+		return
+	}
 	llama.Close()
 }
 
@@ -1465,6 +1716,13 @@ func (runner *runnerRef) needsReload(ctx context.Context, req *LlmRequest) bool 
 		}
 		RecordAgentStatsEvent("runner_reload", fields)
 		return true
+	}
+
+	// Unload nils these under refMu. The fast path can observe the runner
+	// between the map read and that nil. Treating it as reusable panics
+	// on AdapterPaths and the request dies with no completion.
+	if runner.model == nil || runner.llama == nil {
+		return reloadReason("runner_detached")
 	}
 
 	// Check if runner type (imagegen vs mlxrunner) matches what's requested.
@@ -2003,6 +2261,8 @@ func (s *Scheduler) unloadRunnersExceptOpts(keepModelKey string, force bool) {
 	}
 
 	runners := make([]*runnerRef, 0, len(s.loaded))
+	closeDone := make([]chan struct{}, 0, len(s.loaded))
+	closeKeys := make([]string, 0, len(s.loaded))
 	deferred := make([]*runnerRef, 0)
 	keptProtected := 0
 	for key, runner := range s.loaded {
@@ -2039,6 +2299,9 @@ func (s *Scheduler) unloadRunnersExceptOpts(keepModelKey string, force bool) {
 			continue
 		}
 		runners = append(runners, runner)
+		ch, _ := s.trackModelCloseLocked(key)
+		closeDone = append(closeDone, ch)
+		closeKeys = append(closeKeys, key)
 		delete(s.loaded, key)
 	}
 	s.loadedMu.Unlock()
@@ -2054,7 +2317,7 @@ func (s *Scheduler) unloadRunnersExceptOpts(keepModelKey string, force bool) {
 		s.scheduleExpiredRunner(runner)
 	}
 
-	for _, runner := range runners {
+	for i, runner := range runners {
 		runner.refMu.Lock()
 		if runner.expireTimer != nil {
 			runner.expireTimer.Stop()
@@ -2068,6 +2331,15 @@ func (s *Scheduler) unloadRunnersExceptOpts(keepModelKey string, force bool) {
 			slog.Debug("shutting down runner", "model", runner.modelPath, "pid", runner.pid)
 			closeLlamaServer(llama)
 		}
+		var done chan struct{}
+		key := runner.modelKey
+		if i < len(closeDone) {
+			done = closeDone[i]
+		}
+		if i < len(closeKeys) {
+			key = closeKeys[i]
+		}
+		s.finishModelClose(key, done)
 	}
 }
 
@@ -2085,6 +2357,58 @@ func (s *Scheduler) keepModelKeyForUnload(m *Model) string {
 
 func (s *Scheduler) unloadAllRunners() {
 	s.unloadRunnersExceptOpts("", false)
+}
+
+// unloadForShutdown parks every loaded runner, including one whose request
+// ref has not dropped. Shutdown cancels the finished-request loop first, so
+// that ref never reaches the expire path and the session would die with the
+// process. HTTP is already closed.
+func (s *Scheduler) unloadForShutdown() {
+	if s == nil {
+		return
+	}
+	s.loadedMu.Lock()
+	active := s.activeLoading
+	s.activeLoading = nil
+	s.activeLoadingKey = ""
+	runners := make([]*runnerRef, 0, len(s.loaded))
+	keys := make([]string, 0, len(s.loaded))
+	for key, runner := range s.loaded {
+		runners = append(runners, runner)
+		keys = append(keys, key)
+		delete(s.loaded, key)
+	}
+	s.loadedMu.Unlock()
+
+	slog.Info("shutdown parking loaded runners", "count", len(runners), "loading", active != nil)
+	closeLlamaServer(active)
+	for i, runner := range runners {
+		if runner == nil {
+			continue
+		}
+		runner.refMu.Lock()
+		if runner.expireTimer != nil {
+			runner.expireTimer.Stop()
+			runner.expireTimer = nil
+		}
+		runner.sessionDuration = 0
+		runner.refCount = 0
+		llama := runner.detachServer()
+		modelPath := runner.modelPath
+		pid := runner.pid
+		runner.refMu.Unlock()
+		if llama != nil {
+			slog.Info("shutdown parking runner", "model", modelPath, "pid", pid, "key", keys[i])
+			closeLlamaServer(llama)
+		}
+	}
+}
+
+// shutdownUnloadLimit is how long serve waits for unloadForShutdown.
+// The park stops at the same bound. A shorter wait exits the process
+// while the file is still being written, and the next start prefills.
+func shutdownUnloadLimit() time.Duration {
+	return mlxrunner.KVParkWait
 }
 
 // PauseNewLoads blocks new inference runner scheduling until [Scheduler.ResumeLoads].
@@ -2398,6 +2722,23 @@ func (s *Scheduler) InferenceBusy() bool {
 		return true
 	}
 	return false
+}
+
+// LoadedRunnerPort returns the loopback port of the loaded runner for m, or 0
+// when the model is not loaded. Atlas observe/discover proxy this port.
+func (s *Scheduler) LoadedRunnerPort(m *Model) int {
+	if s == nil {
+		return 0
+	}
+	runner := s.findLoadedRunner(m)
+	if runner == nil {
+		return 0
+	}
+	port := runner.GetPort()
+	if port < 0 {
+		return 0
+	}
+	return port
 }
 
 // findLoadedRunner returns the in-memory runner for a model.

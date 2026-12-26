@@ -329,6 +329,18 @@ func buildTriePrefillSnapshotOffsets(cfg prefillConfig, promptLen int, promptCac
 	return offsets
 }
 
+// withStablePrefixSnapshot records the prefix the next turn still starts
+// with. The prompt-end snapshot sits on the generation stub. Restoring that
+// and then seeing a different tail frees the sliding window, and the kept
+// session cold-prefills. The stable offset is inside the last chunk; the
+// capture runs as the forward crosses it.
+func withStablePrefixSnapshot(offsets []int, stable, promptLen int) []int {
+	if stable <= 0 || stable >= promptLen {
+		return offsets
+	}
+	return appendUniqueSnapshotOffset(offsets, stable)
+}
+
 func appendUniqueSnapshotOffset(offsets []int, v int) []int {
 	if slices.Contains(offsets, v) {
 		return offsets

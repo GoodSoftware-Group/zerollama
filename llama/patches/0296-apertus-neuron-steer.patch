@@ -1,0 +1,17 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 00:19:00 -0800
+Subject: [PATCH] apertus: dense neuron steer
+
+Add the residual after the down. xIELU stays before that down. The live
+map is this llama.cpp graph.
+---
+diff --git a/src/models/apertus.cpp b/src/models/apertus.cpp
+--- a/src/models/apertus.cpp
++++ b/src/models/apertus.cpp
+@@ -136,4 +136,5 @@
+             // Down projection
+             cur = build_lora_mm(model.layers[il].ffn_down, activated);
+             cb(cur, "ffn_down", il);
++            cur = build_neuron_residual(cur, il);
+         }

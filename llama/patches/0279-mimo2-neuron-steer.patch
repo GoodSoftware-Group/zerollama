@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 21:03:00 -0800
+Subject: [PATCH] mimo2: dense and routed neuron steer
+
+Add the residual on a dense down and after the router weight on a routed
+layer. The MTP block stays unhooked. The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3139,3 +3139,4 @@
+              arch == LLM_ARCH_LAGUNA ||
+-             arch == LLM_ARCH_K2_HORIZON)) {
++             arch == LLM_ARCH_K2_HORIZON ||
++             arch == LLM_ARCH_MIMO2)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/mimo2.cpp b/src/models/mimo2.cpp
+--- a/src/models/mimo2.cpp
++++ b/src/models/mimo2.cpp
+@@ -189,3 +189,4 @@
+                     LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         } else {
+@@ -202,4 +203,5 @@
+                     hparams.expert_weights_scale,
+                     LLAMA_EXPERT_GATING_FUNC_TYPE_SIGMOID,
+-                    il);
++                    il,
++                    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+             cb(cur, "ffn_moe_out", il);

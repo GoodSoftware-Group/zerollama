@@ -1,0 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 14:00:00 -0800
+Subject: [PATCH] limite: dense FFN neuron steer
+
+Add the residual on the SwiGLU down output before the residual add.
+The residual scale multiplies the layer input. The live map is this
+llama.cpp graph.
+---
+diff --git a/src/models/limite.cpp b/src/models/limite.cpp
+--- a/src/models/limite.cpp
++++ b/src/models/limite.cpp
+@@ -236,5 +236,6 @@
+                 nullptr,
+                 LLM_FFN_SILU, LLM_FFN_PAR, il);
+         cb(cur, "ffn_out", il);
++        cur = build_neuron_residual(cur, il);
+ 
+         cur = ggml_add(ctx0, ggml_mul(ctx0, ffn_inp, layer.ffn_resid_scale), cur);

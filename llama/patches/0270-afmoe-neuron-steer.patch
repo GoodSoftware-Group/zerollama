@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 20:06:00 -0800
+Subject: [PATCH] afmoe: dense, routed, and fused shared neuron steer
+
+Add the residual on a dense SwiGLU down before ffn_post_norm, the routed
+residual after the router weight, and the shared residual before it joins
+the routed sum. The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3131,3 +3131,4 @@
+              arch == LLM_ARCH_SMALLTHINKER || arch == LLM_ARCH_MINIMAX_M2 ||
+-             arch == LLM_ARCH_MELLUM || arch == LLM_ARCH_BEAM)) {
++             arch == LLM_ARCH_MELLUM || arch == LLM_ARCH_BEAM ||
++             arch == LLM_ARCH_AFMOE)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/afmoe.cpp b/src/models/afmoe.cpp
+--- a/src/models/afmoe.cpp
++++ b/src/models/afmoe.cpp
+@@ -212,5 +212,6 @@
+                     hparams.expert_weights_norm,           // norm_w (route_norm=True)
+                     hparams.expert_weights_scale,          // w_scale (route_scale=2.826)
+                     (llama_expert_gating_func_type) hparams.expert_gating_func,
++                    il,
++                    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+-                    il);
+             cb(moe_out, "ffn_moe_out", il);
+@@ -226,3 +226,4 @@
+                 cb(ffn_shexp, "ffn_shexp", il);
++                ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+ 
+                 cur = ggml_add(ctx0, moe_out, ffn_shexp);
+@@ -241,2 +241,3 @@
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         }

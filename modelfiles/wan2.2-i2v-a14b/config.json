@@ -1,0 +1,27 @@
+{
+  "capabilities": ["video_gen"],
+  "modality_backends": { "video_generation": "wan" },
+  "video_generation": {
+    "runner": "wan-a14b-gguf",
+    "profile": "wan2.2-i2v-a14b",
+    "vram_tier": "16g",
+    "size": "480x832",
+    "frames": 81,
+    "steps": 40,
+    "precision": "q4",
+    "quant": "q4_k_m",
+    "offload_model": true,
+    "t5_cpu": true,
+    "vae_tiling": true,
+    "timeout_sec": 7200
+  },
+  "backend_paths": {
+    "wan_a14b_ckpt": "~/.zerollama/third_party/wan/Wan2.2-A14B-GGUF",
+    "wan_a14b_venv": "~/.zerollama/third_party/wan/venv-a14b",
+    "wan_a14b_vae": "~/.zerollama/third_party/wan/Wan2.2-A14B-GGUF/Wan2.1_VAE.safetensors",
+    "wan_a14b_t5": "~/.zerollama/third_party/wan/Wan2.2-A14B-GGUF/umt5-xxl-encoder-Q4_K_M.gguf"
+  },
+  "architecture": "amd64",
+  "os": "linux",
+  "rootfs": { "type": "layers", "diff_ids": [] }
+}

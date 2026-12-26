@@ -27,9 +27,14 @@ const (
 	fulfillBenchmarkKeepAliveFloor = 2 * time.Hour
 )
 
-// ensureFulfillmentSessionKey injects a stable gate key when the client omitted
-// prompt_cache_key. Fulfillment must participate in the session gate even on
-// unkeyed GGUF (normally a QoS no-op).
+// ensureFulfillmentSessionKey is the gate slot when a complete/benchmark
+// request did not name a session. The returned key is only for the gate.
+// It must not be stored as prompt_cache_key. That field is the MLX KV
+// session. An unkeyed gemma call during fulfillment was published as
+// fulfill:complete:anon, the resident Hermes window was reused, and the
+// park file no longer belonged to hermes:20260922_223259_a963cf0f. The
+// next load cold-prefilled all 65975 tokens. Leaving the cache key empty
+// keeps that window on the unkeyed aside.
 func ensureFulfillmentSessionKey(opts map[string]any, qos mlxQoS) string {
 	if !qos.Fulfillment.Active() {
 		return mlxSessionKey(opts)
@@ -41,12 +46,7 @@ func ensureFulfillmentSessionKey(opts map[string]any, qos mlxQoS) string {
 	if project == "" {
 		project = "anon"
 	}
-	key := "fulfill:" + qos.Fulfillment.String() + ":" + project
-	if opts == nil {
-		return key
-	}
-	opts["prompt_cache_key"] = key
-	return key
+	return "fulfill:" + qos.Fulfillment.String() + ":" + project
 }
 
 // fulfillmentKeepAliveFloor raises keep_alive when unset so unload cannot degrade
@@ -213,7 +213,10 @@ func (g *mlxAgentGate) shouldDeferFulfillment(
 	if !ok {
 		return false, ""
 	}
-	if hold.sessionKey == incomingKey && hold.modelKey == incomingModelKey {
+	// The global check passes an empty model key. The same chat must not
+	// wait out its own hold: the runner already serializes the two turns,
+	// and the follow-up otherwise sits until the client closes.
+	if incomingKey != "" && hold.sessionKey == incomingKey && (incomingModelKey == "" || hold.modelKey == incomingModelKey) {
 		return false, "same_fulfillment"
 	}
 	if hold.mode.Exclusive() {

@@ -46,10 +46,32 @@ type kvCache struct {
 	pagedOutBytes      int64 // total bytes in paged-out snapshot memory across the trie
 	lastPromptCacheKey string
 	lastSessionInputs  []int32
+	// promptStableLen is how much of lastSessionInputs the next turn still
+	// starts with. The render ends in a generation stub that the next turn
+	// replaces. A sliding window cannot drop that tail after the fact, so
+	// the park stops on this prefix. Zero means the whole prompt.
+	promptStableLen int
+	// unkeyedRequest is a completion with no prompt cache key. Its KV must
+	// not be published under lastPromptCacheKey. The stream:false gemma
+	// calls do that, and the next Hermes load then misses the whole prefix.
+	unkeyedRequest bool
+	// probeAside is set while an unkeyed request prefills on fresh caches.
+	// Speculation is already bound to the resident slice; binding the probe
+	// slice panics, close is skipped, and the Hermes prefix is freed.
+	probeAside bool
 
 	// draftLookahead is how far the draft caches' entries reference past
 	// their own slot; trie keys pack each token with its look-ahead (see key).
 	draftLookahead int
+
+	// reinstallPark reloads a parked prefix when the live KV no longer covers
+	// this keyed prompt. Nil when the runner has no park file.
+	reinstallPark func(inputs []int32, key string) bool
+	// reinstallOverLive is set for one reload after the resident window
+	// has run past the tokens this prompt shares. The window is longer
+	// than the file, so a normal reload leaves it in place, tryExtend
+	// cannot rewind it, and switchToPath then prefills from token 0.
+	reinstallOverLive bool
 }
 
 // pendingSnapshot is a snapshot scheduled to be taken during prefill.
@@ -77,6 +99,22 @@ type cacheSession struct {
 	// during prefill, sorted by offset. Entries are scheduled on the caches
 	// before prefill and drained or discarded after.
 	pendingSnapshots []pendingSnapshot
+	closed           bool
+	// aside is the resident keyed prefix this unkeyed request must not
+	// switch onto. close puts it back and drops the temporary caches.
+	aside *keyedPrefixHold
+}
+
+// keyedPrefixHold is the live session a side request parked so it could
+// prefill on empty caches. The Hermes prefix stays resident; the probe does
+// not free it, and the next keyed turn does not cold-prefill.
+type keyedPrefixHold struct {
+	caches          []cache.Cache
+	root            *trieNode
+	activePath      []*trieNode
+	promptCacheKey  string
+	sessionInputs   []int32
+	promptStableLen int
 }
 
 func (c *kvCache) ensureCaches(m base.Model) {
@@ -114,13 +152,98 @@ func (c *kvCache) begin(m base.Model, inputs []int32, promptCacheKey string, cac
 	c.ensureRoot()
 
 	key := strings.TrimSpace(promptCacheKey)
-	if cacheReset || (key != "" && key != c.lastPromptCacheKey) {
+	// An unkeyed call used to switchToPath before the pipeline could mark it
+	// unkeyed. That freed the resident Hermes window. The file can put it
+	// back later, but a retry that is already waiting on this process
+	// prefills the whole prompt and the client gives up. Prefill the probe
+	// on empty caches and put the keyed window back at close.
+	if key == "" && !cacheReset {
+		if session := c.beginUnkeyedAside(m, inputs); session != nil {
+			return session
+		}
+	}
+	// A different key is not this session extending. bg:digest turns are
+	// about a thousand tokens, and aux:digest on this model reached 26116
+	// while the Hermes window was still the prefix the next chat needed.
+	// The length check let the longer one through: switchToPath freed the
+	// window, the trie no longer shared a token, and the next chat
+	// prefilled all 65975. Park the resident prefix aside whatever the
+	// side prompt's length. It prefills on empty caches and close puts
+	// the window back, so the following turn extends it.
+	// The park file is tried first. After a digest occupied this process
+	// the Hermes window is gone and the file is the only copy. Asiding
+	// the digest and prefilling on empty caches never opened that file,
+	// and the chat cold-prefilled all 65975 tokens.
+	// A load can already be holding that file under the name it was
+	// published with. reinstall leaves the window in place. Asiding it
+	// then prefills the chat on empty caches, which is the same miss.
+	restored := false
+	if key != "" && !cacheReset && key != strings.TrimSpace(c.lastPromptCacheKey) {
+		if c.reinstallPark != nil && c.reinstallPark(inputs, key) {
+			restored = true
+		} else if !c.livePrefixCovers(inputs) {
+			if session := c.beginUnkeyedAside(m, inputs); session != nil {
+				session.promptCacheKey = key
+				return session
+			}
+		}
+	}
+	prevKey := c.lastPromptCacheKey
+	// tryExtend keeps a resident window that is a prefix of this prompt.
+	// A checkpoint or a partial turn can leave that window far behind the
+	// park file. Loading the file first is what stops the retry from
+	// prefilling the gap until the client times out again.
+	if !restored && !cacheReset && key != "" && c.reinstallPark != nil {
+		restored = c.reinstallPark(inputs, key)
+	}
+	if cacheReset || (key != "" && key != prevKey && c.lastPromptCacheKey != key) {
 		c.lastSessionInputs = nil
+		c.promptStableLen = 0
+	} else if key != "" && key != prevKey {
+		// The file belonged to this key and replaced another session.
+		// That session's stub boundary does not apply to these tokens.
+		c.promptStableLen = 0
 	}
 	if !cacheReset && key != "" && key == c.lastPromptCacheKey {
 		if session, ok := c.tryExtendLiveSession(modelSlidingWindow(m), inputs); ok {
 			c.lastPromptCacheKey = key
 			return session
+		}
+		// Restored KV is usable even when the trie path will not rewind a
+		// wrapped window. switchToPath below frees that window, and the
+		// request then cold-prefills the prefix the file just put back.
+		if restored {
+			if session, ok := c.sessionOnLivePrefix(inputs, key); ok {
+				return session
+			}
+		}
+	}
+	// tryExtend failed and the file was not installed above. An unkeyed
+	// prefill can leave the live arrays on different tokens while the
+	// offset still falls inside the saved token list, so livePrefixCovers
+	// stays true. A finished turn does the same by running past the prompt:
+	// the window is longer than the park file, nothing can rewind it, and
+	// switchToPath then prefills every token.
+	if !cacheReset && key != "" && c.reinstallPark != nil && !restored {
+		live := c.minCacheOffset()
+		shared := longestCommonPrefix(inputs, c.lastSessionInputs)
+		pastShared := live > shared
+		covers := c.livePrefixCovers(inputs) && c.activePathCoversPrefix(inputs, live)
+		if !covers || pastShared {
+			if pastShared {
+				c.reinstallOverLive = true
+			}
+			installed := c.reinstallPark(inputs, key)
+			c.reinstallOverLive = false
+			if installed {
+				if session, ok := c.tryExtendLiveSession(modelSlidingWindow(m), inputs); ok {
+					c.lastPromptCacheKey = key
+					return session
+				}
+				if session, ok := c.sessionOnLivePrefix(inputs, key); ok {
+					return session
+				}
+			}
 		}
 	}
 
@@ -257,29 +380,50 @@ func (c *kvCache) tryExtendLiveSession(slidingWindow int, inputs []int32) (*cach
 	if minRetain < 0 {
 		minRetain = 0
 	}
-	if lcp < minRetain {
-		return nil, false
-	}
 
 	live := c.minCacheOffset()
-	if live < lcp {
+	// The resident window is already a prefix of this prompt. Prefill the
+	// gap. A parked gemma prefix often ends on an earlier snapshot, and the
+	// next turn is longer than the 512-token stub slack. Requiring the trie
+	// path to name that prefix used to fail after a rewind, and switchToPath
+	// then freed the window. The next load prefilled all 65975 tokens.
+	// livePrefixCovers only compares lastSessionInputs. After an unkeyed
+	// sidecar those inputs are still the agent prompt, so a shorter sidecar
+	// window looks like a prefix of the next turn. When the live offset is
+	// already the shared prefix, keep it even if the trie was replaced.
+	// When the live offset is shorter, the trie path has to name this prompt
+	// or the window is the sidecar and the session is restored from the trie.
+	pathOK := live > 0 && c.activePathCoversPrefix(inputs, live)
+	prefixOnLive := live > 0 && live <= lcp && c.livePrefixCovers(inputs) && (pathOK || live == lcp)
+	// The slack only applies when the live cache still holds the previous
+	// tail and would have to be rewound. An end park that leaves
+	// lastSessionInputs on the full prompt (already parked, no rewind)
+	// still has the window on the shared prefix. Rejecting that prefix
+	// frees the sliding window and the next load cold-prefills the session.
+	if !prefixOnLive && lcp < minRetain {
+		return nil, false
+	}
+	if !prefixOnLive && live < lcp {
 		// Runtime sidecar shares this runner and switches activePath/KV without a
 		// prompt_cache_key; restore the agent prefix from trie before gen-token rewind.
 		if !c.bootstrapLiveSessionFromTrie(inputs, lcp, minRetain, slidingWindow) {
 			return nil, false
 		}
 		live = c.minCacheOffset()
-		if live < lcp {
+		prefixOnLive = live > 0 && live <= lcp && c.livePrefixCovers(inputs) && c.activePathCoversPrefix(inputs, live)
+		if !prefixOnLive && live < minRetain {
 			return nil, false
 		}
 	}
 	rotating := slidingWindow > 0
 	branch := trimPathToOffset(c.activePath, lcp)
 	rewindTo := lcp
-	if rotating {
+	if prefixOnLive {
+		rewindTo = live
+	} else if rotating {
 		var ok bool
 		branch, rewindTo, ok = bestRestorableOffset(branch, lcp)
-		if !ok || rewindTo < minRetain {
+		if !ok || rewindTo <= 0 {
 			return nil, false
 		}
 	}
@@ -346,13 +490,12 @@ func (c *kvCache) bootstrapLiveSessionFromTrie(inputs []int32, lcp, minRetain, s
 	if rotating {
 		var ok bool
 		branch, rewindTo, ok = bestRestorableOffset(branch, matched)
-		if !ok || rewindTo < minRetain {
+		if !ok || rewindTo <= 0 {
 			return false
 		}
 	}
-	if rewindTo < lcp && lcp-rewindTo > agentGenStubTokenSlack {
-		return false
-	}
+	// The snapshot can sit a prefill chunk behind the prompt. That gap is
+	// prefilled. Refusing it here is what cold-prefills the whole session.
 	if rotating {
 		if !c.rewindCachesViaSnapshots(branch, rewindTo) {
 			return false
@@ -367,6 +510,96 @@ func (c *kvCache) bootstrapLiveSessionFromTrie(inputs []int32, lcp, minRetain, s
 	slog.Debug("live session bootstrap from trie after sidecar clobber",
 		"rewind_to", rewindTo, "lcp", lcp, "min_retain", minRetain)
 	return c.minCacheOffset() >= rewindTo
+}
+
+// sessionOnLivePrefix is the session for a park install that tryExtend would
+// not rewind. The cache already ends on a shared prefix. Paging through the
+// trie frees a wrapped window and the request prefills that prefix again.
+func (c *kvCache) sessionOnLivePrefix(inputs []int32, key string) (*cacheSession, bool) {
+	if c == nil || len(inputs) == 0 || len(c.caches) == 0 {
+		return nil, false
+	}
+	live := c.minCacheOffset()
+	if live <= 0 || !c.livePrefixCovers(inputs) {
+		return nil, false
+	}
+	prefix := live
+	if prefix > len(inputs) {
+		prefix = len(inputs)
+	}
+	if prefix == len(inputs) && prefix > 0 {
+		prefix--
+	}
+	if prefix <= 0 {
+		return nil, false
+	}
+	c.lastPromptCacheKey = key
+	slog.Info("cache hit",
+		"total", len(inputs),
+		"matched", longestCommonPrefix(inputs, c.lastSessionInputs),
+		"cached", prefix,
+		"left", len(inputs)-prefix,
+		"fast_path", true,
+		"park_restore", true,
+	)
+	return &cacheSession{
+		cache:          c,
+		inputs:         inputs,
+		caches:         c.caches,
+		remaining:      inputs[prefix:],
+		cachedPrefix:   prefix,
+		promptCacheKey: key,
+		fastPath:       true,
+	}, true
+}
+
+// livePrefixCovers reports whether the resident KV is still a prefix of inputs.
+// Generated tokens can sit past lastSessionInputs; only the prompt prefix counts.
+func (c *kvCache) livePrefixCovers(inputs []int32) bool {
+	if c == nil {
+		return false
+	}
+	live := c.minCacheOffset()
+	if live <= 0 || len(c.lastSessionInputs) == 0 {
+		return false
+	}
+	covered := live
+	if covered > len(c.lastSessionInputs) {
+		covered = len(c.lastSessionInputs)
+	}
+	return longestCommonPrefix(inputs, c.lastSessionInputs) >= covered
+}
+
+// activePathCoversPrefix reports that the resident trie path, not a sibling
+// left behind by another request, is the one holding inputs[:live].
+func (c *kvCache) activePathCoversPrefix(inputs []int32, live int) bool {
+	if c == nil || live <= 0 || len(c.activePath) < 2 || c.activePath[0] == nil {
+		return false
+	}
+	keys := c.key(inputs)
+	if len(keys) < live {
+		return false
+	}
+	matchPath, matched := findBestMatch(c.activePath[0], keys[:live])
+	if matched < live || len(matchPath) == 0 || len(matchPath) > len(c.activePath) {
+		return false
+	}
+	for i := range matchPath {
+		if matchPath[i] != c.activePath[i] {
+			return false
+		}
+	}
+	leaf := c.activePath[len(c.activePath)-1]
+	return leaf != nil && leaf.endOffset >= live
+}
+
+func (c *kvCache) snapshotAt(path []*trieNode, offset int) bool {
+	for _, node := range path {
+		if node != nil && node.endOffset == offset && node.hasSnapshots() {
+			return true
+		}
+	}
+	return false
 }
 
 func longestCommonPrefix(a, b []int32) int {
@@ -419,6 +652,16 @@ func (c *kvCache) rewindCachesViaSnapshots(path []*trieNode, matched int) bool {
 	}
 	if len(path) == 0 {
 		return false
+	}
+	// A wrapped rotating window cannot step backward without a snapshot at
+	// matched. Freeing it here and failing the page-in drops a restored
+	// prefix, and the next turn cold-prefills.
+	if !c.snapshotAt(path, matched) {
+		for _, kv := range c.caches {
+			if kv != nil && kv.Offset() > matched {
+				return false
+			}
+		}
 	}
 
 	// Cheap live rewind for layers that support it. When live rewind fails on a
@@ -488,6 +731,80 @@ func (c *kvCache) rewindCachesViaSnapshots(path []*trieNode, matched int) bool {
 		c.activePath[len(c.activePath)-1].lastUsed = time.Now()
 	}
 	return c.minCacheOffset() == matched && c.maxCacheOffset() == matched
+}
+
+// rewindCachesKeepingLive moves every layer back to matched. Dense KV drops
+// its tail in place, so a missing dense snapshot still parks. Rotating and
+// recurrent layers need the snapshot taken at matched. It does not Free a
+// layer first: a failed page-in used to drop the resident prefix, and the
+// next turn then cold-prefilled. A miss returns false before dense tails move.
+func (c *kvCache) rewindCachesKeepingLive(path []*trieNode, matched int) bool {
+	if c == nil || matched <= 0 {
+		return false
+	}
+	node := snapshotNodeAt(path, matched)
+	type step struct {
+		kv   cache.Cache
+		snap cache.Snapshot
+	}
+	var snaps, tails []step
+	for i, kv := range c.caches {
+		if kv == nil || kv.Offset() <= matched {
+			continue
+		}
+		// Full-attention KV still holds the prefix. Rewind is an offset
+		// change. Replaying an edge snapshot would be the wrong buffer.
+		if _, dense := kv.(*cache.KVCache); dense {
+			tails = append(tails, step{kv: kv})
+			continue
+		}
+		var snap cache.Snapshot
+		if node != nil && i < len(node.snapshots) {
+			snap = node.snapshots[i]
+		}
+		if snap == nil {
+			return false
+		}
+		snaps = append(snaps, step{kv, snap})
+	}
+	// Restore is not transactional. A later layer that refuses the snapshot
+	// used to leave the earlier layers already rewound. The offsets then
+	// disagree, parkKV writes nothing, and the next turn extends the split
+	// window instead of the parked prefix. Free every layer once any restore
+	// has moved, so the next load installs the file.
+	moved := false
+	for _, st := range snaps {
+		if !st.kv.Restore(st.snap, matched) {
+			if moved {
+				c.freeAll()
+			}
+			return false
+		}
+		moved = true
+	}
+	for _, st := range tails {
+		if !st.kv.Restore(nil, matched) {
+			if moved {
+				c.freeAll()
+			}
+			return false
+		}
+		moved = true
+	}
+	c.activePath = trimPathToOffset(path, matched)
+	if len(c.activePath) > 0 {
+		c.activePath[len(c.activePath)-1].lastUsed = time.Now()
+	}
+	return c.minCacheOffset() == matched && c.maxCacheOffset() == matched
+}
+
+func snapshotNodeAt(path []*trieNode, offset int) *trieNode {
+	for _, node := range path {
+		if node != nil && node.endOffset == offset && node.hasSnapshots() {
+			return node
+		}
+	}
+	return nil
 }
 
 // trySameBranchRestore skips full trie page-out/in when the matched path extends
@@ -577,6 +894,14 @@ func bestRestorableOffset(path []*trieNode, target int) ([]*trieNode, int, bool)
 		return path[:bestLen], best, true
 	}
 	path, matched := capTrieMatchForRestore(path, target)
+	// A trimmed path of only the root has no snapshot. Reporting the numeric
+	// target made rotating rewind free the live buffer and then fail.
+	if len(path) <= 1 || matched <= 0 {
+		return path, 0, false
+	}
+	if last := path[len(path)-1].endOffset; matched > last {
+		matched = last
+	}
 	return path, matched, matched > 0
 }
 
@@ -986,8 +1311,111 @@ func (c *kvCache) maxCacheOffset() int {
 	return offset
 }
 
+// beginUnkeyedAside prefills a request that has no session key on fresh
+// caches. The resident keyed prefix is restored by close. A nil model, or
+// no resident prefix, returns nil and the caller uses the shared caches.
+func (c *kvCache) beginUnkeyedAside(m base.Model, inputs []int32) *cacheSession {
+	if c == nil || m == nil || strings.TrimSpace(c.lastPromptCacheKey) == "" || len(c.lastSessionInputs) == 0 || c.minCacheOffset() <= 0 {
+		return nil
+	}
+	fresh := &kvCache{}
+	fresh.ensureCaches(m)
+	if len(fresh.caches) == 0 {
+		return nil
+	}
+	fresh.ensureRoot()
+	hold := &keyedPrefixHold{
+		caches:          c.caches,
+		root:            c.root,
+		activePath:      append([]*trieNode(nil), c.activePath...),
+		promptCacheKey:  c.lastPromptCacheKey,
+		sessionInputs:   append([]int32(nil), c.lastSessionInputs...),
+		promptStableLen: c.promptStableLen,
+	}
+	c.caches = fresh.caches
+	c.root = fresh.root
+	c.activePath = fresh.activePath
+	c.probeAside = true
+	slog.Info("mlx side request kept resident prefix",
+		"prompt_cache_key", c.lastPromptCacheKey,
+		"offset", hold.cachesOffset(),
+		"tokens", len(inputs),
+	)
+	return &cacheSession{
+		cache:     c,
+		inputs:    inputs,
+		caches:    c.caches,
+		remaining: inputs,
+		aside:     hold,
+	}
+}
+
+func (h *keyedPrefixHold) cachesOffset() int {
+	if h == nil {
+		return 0
+	}
+	offset := 0
+	found := false
+	for _, kv := range h.caches {
+		if kv == nil {
+			continue
+		}
+		if off := kv.Offset(); !found || off < offset {
+			offset = off
+			found = true
+		}
+	}
+	return offset
+}
+
+// restoreKeyedAside frees the temporary unkeyed caches and puts the resident
+// prefix back. Snapshots the probe attached to its own trie are closed so
+// they do not stay charged against the keyed session's eviction budget.
+func (s *cacheSession) restoreKeyedAside() {
+	if s == nil || s.aside == nil || s.cache == nil {
+		return
+	}
+	hold := s.aside
+	s.aside = nil
+	c := s.cache
+	s.discardPrefillSnapshots()
+	if c.root != nil && c.root != hold.root {
+		freeTrieSnapshots(c.root, &c.pagedOutBytes)
+	}
+	for _, kv := range c.caches {
+		if kv != nil {
+			kv.Free()
+		}
+	}
+	c.caches = hold.caches
+	c.root = hold.root
+	c.activePath = hold.activePath
+	c.probeAside = false
+	// The pipeline names the side request on this cache before prefill.
+	// Leaving that name in place makes the unload park publish the Hermes
+	// tensors under bg:digest, and the next load of the chat misses.
+	if hold.promptCacheKey != "" {
+		c.lastPromptCacheKey = hold.promptCacheKey
+		c.lastSessionInputs = hold.sessionInputs
+		c.promptStableLen = hold.promptStableLen
+	}
+	// The probe set this so its own KV would not be published. Close put
+	// the keyed window back, and the flag would still make the unload
+	// park return without writing it. A failed end-of-turn park then has
+	// no second chance, and the next load cold-prefills the session.
+	c.unkeyedRequest = false
+}
+
 // close saves the token state if the forward pass ran.
 func (s *cacheSession) close() {
+	if s == nil || s.closed {
+		return
+	}
+	s.closed = true
+	if s.aside != nil {
+		s.restoreKeyedAside()
+		return
+	}
 	// A cancelled prefill never reaches the success-path attach; attaching
 	// here keeps its crossed captures for the retry and drains the schedule
 	// PrepareSnapshots would otherwise overwrite, leaking them.

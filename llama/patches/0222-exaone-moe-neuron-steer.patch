@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Thu, 26 Nov 2026 21:05:00 -0800
+Subject: [PATCH] exaone-moe: lead dense, routed, and shared neuron steer
+
+Add the residual on lead-layer SwiGLU downs before the residual add.
+Opt the routed residual into build_moe_ffn and add the shared residual
+before the routed-plus-shared sum. NextN layers stay skipped. The live
+map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3021,5 +3021,5 @@
+              arch == LLM_ARCH_LFM2 || arch == LLM_ARCH_LFM2MOE ||
+              arch == LLM_ARCH_NEMOTRON_H || arch == LLM_ARCH_NEMOTRON_H_MOE ||
+              arch == LLM_ARCH_GLM4_MOE || arch == LLM_ARCH_OLMOE ||
+-             arch == LLM_ARCH_PHIMOE)) {
++             arch == LLM_ARCH_PHIMOE || arch == LLM_ARCH_EXAONE_MOE)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/exaone-moe.cpp b/src/models/exaone-moe.cpp
+--- a/src/models/exaone-moe.cpp
++++ b/src/models/exaone-moe.cpp
+@@ -184,6 +184,7 @@
+                     model.layers[il].ffn_down, NULL, NULL, NULL,
+                     LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         } else {
+             // MoE branch
+             ggml_tensor * moe_out = build_moe_ffn(cur,
+@@ -196,7 +197,8 @@
+                 LLM_FFN_SILU, hparams.expert_weights_norm,
+                 hparams.expert_weights_scale,
+                 (llama_expert_gating_func_type) hparams.expert_gating_func,
+-                il);
++                il,
++                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+             cb(moe_out, "ffn_moe_out", il);
+ 
+             // FFN shared expert
+@@ -208,5 +210,6 @@
+                         model.layers[il].ffn_down_shexp, NULL, NULL,
+                         NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
+                 cb(ffn_shexp, "ffn_shexp", il);
++                ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+ 
+                 cur = ggml_add(ctx0, moe_out, ffn_shexp);

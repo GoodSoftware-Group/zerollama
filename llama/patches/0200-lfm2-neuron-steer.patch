@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Thu, 26 Nov 2026 19:18:00 -0800
+Subject: [PATCH] lfm2: text FFN neuron steer
+
+Dense layers add build_neuron_residual on the SwiGLU down output before
+the residual add. MoE layers opt into the existing routed residual
+(routing weight times column) before the slot sum. Short conv and the
+vision encoder are not addresses. The live map uses the Go engine.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3120,3 +3120,4 @@
+              arch == LLM_ARCH_GEMMA4 ||
+-             arch == LLM_ARCH_DEEPSEEK2 || arch == LLM_ARCH_QWEN3VLMOE)) {
++             arch == LLM_ARCH_DEEPSEEK2 || arch == LLM_ARCH_QWEN3VLMOE ||
++             arch == LLM_ARCH_LFM2 || arch == LLM_ARCH_LFM2MOE)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/lfm-base.cpp b/src/models/lfm-base.cpp
+--- a/src/models/lfm-base.cpp
++++ b/src/models/lfm-base.cpp
+@@ -122,4 +122,5 @@
+             model.layers[il].ffn_up_exps_s,
+             model.layers[il].ffn_gate_exps_s,
+-            model.layers[il].ffn_down_exps_s);
++            model.layers[il].ffn_down_exps_s,
++            nullptr, nullptr, 1e-5f, true);
+ }
+diff --git a/src/models/lfm2.cpp b/src/models/lfm2.cpp
+--- a/src/models/lfm2.cpp
++++ b/src/models/lfm2.cpp
+@@ -235,4 +235,7 @@
+ 
+         ggml_tensor * ffn_out =
+             is_moe_layer ? build_lfm_moe_ffn(ffn_norm_out, il) : build_lfm_dense_ffn(ffn_norm_out, il);
++        if (!is_moe_layer) {
++            ffn_out = build_neuron_residual(ffn_out, il);
++        }
+         cb(ffn_norm_out, "model.layers.{}.ffn_out", il);

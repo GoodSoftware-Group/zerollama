@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Tue, 24 Nov 2026 22:30:00 -0800
+Subject: [PATCH] gemma: dense residual neuron steer before post_ffw_norm
+
+Stimulus is raw * W_down[:, n] on the FFN output so Gemma 2/3
+post_ffw_norm sees it. Gemma 1 has no post-norm; add after ffn_out.
+Depends on dense neuron_steer from 0187.
+---
+diff --git a/src/models/gemma.cpp b/src/models/gemma.cpp
+--- a/src/models/gemma.cpp
++++ b/src/models/gemma.cpp
+@@ -105,5 +105,8 @@
+                     NULL,
+                     LLM_FFN_GELU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++
++            // Dense residual steer (no post_ffw_norm on Gemma 1).
++            cur = build_neuron_residual(cur, il);
+         }
+         cur = ggml_add(ctx0, cur, sa_out);
+diff --git a/src/models/gemma2.cpp b/src/models/gemma2.cpp
+--- a/src/models/gemma2.cpp
++++ b/src/models/gemma2.cpp
+@@ -128,6 +128,9 @@
+                     NULL,
+                     LLM_FFN_GELU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++
++            // Dense residual steer before post_ffw_norm.
++            cur = build_neuron_residual(cur, il);
+         }
+         cur = build_norm(cur,
+                 model.layers[il].ffn_post_norm, NULL,
+diff --git a/src/models/gemma3.cpp b/src/models/gemma3.cpp
+--- a/src/models/gemma3.cpp
++++ b/src/models/gemma3.cpp
+@@ -162,6 +162,9 @@
+                     NULL,
+                     LLM_FFN_GELU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++
++            // Dense residual steer before post_ffw_norm.
++            cur = build_neuron_residual(cur, il);
+         }
+         cur = build_norm(cur,
+                 model.layers[il].ffn_post_norm, NULL,

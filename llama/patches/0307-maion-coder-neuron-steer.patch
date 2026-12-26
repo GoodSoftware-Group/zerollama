@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 11:40:00 -0800
+Subject: [PATCH] maion-coder: dense neuron steer
+
+Add the residual after the dense down and before the required post-norm.
+Latent expert layers stay unhooked. The live map is this llama.cpp graph.
+---
+diff --git a/src/models/maion-coder.cpp b/src/models/maion-coder.cpp
+--- a/src/models/maion-coder.cpp
++++ b/src/models/maion-coder.cpp
+@@ -111,7 +111,8 @@
+         if (model.layers[il].ffn_gate_inp == nullptr) {
+             cur = build_ffn(cur,
+                     model.layers[il].ffn_up,   NULL, NULL,
+                     model.layers[il].ffn_gate, NULL, NULL,
+                     model.layers[il].ffn_down, NULL, NULL,
+                     NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
++            cur = build_neuron_residual(cur, il);
+         } else {

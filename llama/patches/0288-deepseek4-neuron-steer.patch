@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 23:34:00 -0800
+Subject: [PATCH] deepseek4: routed and shared neuron steer
+
+Add the residual after the router weight on a routed layer and on the
+ungated shared down. The MTP block stays unhooked. The live map is this
+llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3148,3 +3148,4 @@
+              arch == LLM_ARCH_HY_V4 ||
+-             arch == LLM_ARCH_DEEPSEEK32)) {
++             arch == LLM_ARCH_DEEPSEEK32 ||
++             arch == LLM_ARCH_DEEPSEEK4)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/deepseek4.cpp b/src/models/deepseek4.cpp
+--- a/src/models/deepseek4.cpp
++++ b/src/models/deepseek4.cpp
+@@ -1312,4 +1312,5 @@
+                 nullptr,
+                 nullptr,
+-                selected_experts);
++                selected_experts,
++                nullptr, 1e-5f, true);
+         cb(moe_out, "ffn_moe_out", il);
+@@ -1322,3 +1322,4 @@
+         cb(ffn_shexp, "ffn_shexp", il);
++        ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+ 
+         cur = ggml_add(ctx0, moe_out, ffn_shexp);

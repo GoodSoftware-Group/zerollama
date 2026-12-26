@@ -1,0 +1,200 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 17:32:00 -0800
+Subject: [PATCH] llama-vocab: emit BPE tokens directly
+
+A words-table or session-cache hit already has its ids. Building a
+prev/next symbol chain and walking it after the last word only copied
+those ids. Emit them in the same order, and reserve the output once.
+
+---
+diff --git a/src/llama-vocab.cpp b/src/llama-vocab.cpp
+--- a/src/llama-vocab.cpp
++++ b/src/llama-vocab.cpp
+@@ -1219,7 +1219,11 @@
+     }
+ 
+     virtual void tokenize(const std::string & text, std::vector<llama_token> & output) {
+-        int final_prev_index = -1;
++        // One token per byte is the upper bound (byte fallback). Avoid growing
++        // the result once per word.
++        if (output.capacity() < output.size() + text.size() + 8) {
++            output.reserve(output.size() + text.size() + 8);
++        }
+         unicode_pretok_blob pretok_blob;
+         bool use_blob = false;
+         auto tok_pre = vocab.get_pre_type();
+@@ -1258,7 +1262,6 @@
+             }
+         }
+ 
+-        symbols_final.clear();
+         const bool use_id_pairs = vocab.has_bpe_id_pairs();
+         // WHY (0120): init pretok cache once per session, not per tokenize() call.
+         // tokenizer_st_partition invokes session.tokenize() once per text fragment between
+@@ -1271,7 +1274,46 @@
+             pretok_cache.init(want_cache);
+             pretok_cache_ready = true;
+         }
++
++        // Emit each finished symbol as soon as the word is done. The old path
++        // appended every symbol onto a prev/next chain and walked it after the
++        // last word. That walk was insertion order of n>0 symbols, which is the
++        // order process_word already produces.
++        auto emit_symbol = [&](const llm_symbol & symbol) {
++            if (symbol.n == 0) {
++                return;
++            }
++            if (use_id_pairs && symbol.id != LLAMA_TOKEN_NULL) {
++                output.push_back(symbol.id);
++                return;
++            }
+ 
++            const std::string str(symbol.text, symbol.n);
++            const auto token = vocab.text_to_token(str);
++
++            if (token == LLAMA_TOKEN_NULL && tok_pre == LLAMA_VOCAB_PRE_TYPE_SOPRANO) {
++                output.push_back(vocab.token_unk());
++            } else if (token == LLAMA_TOKEN_NULL) {
++                for (auto j = str.begin(); j != str.end(); ++j) {
++                    llama_token token_multibyte = LLAMA_TOKEN_NULL;
++                    if (tokenizer.byte_encode) {
++                        std::string byte_str(1, *j);
++                        token_multibyte = vocab.text_to_token(byte_str);
++                    } else {
++                        static const char * hex = "0123456789ABCDEF";
++                        const uint8_t ch = (uint8_t) *j;
++                        const char buf[7] = { '<', '0', 'x', hex[ch >> 4], hex[ch & 15], '>', 0 };
++                        token_multibyte = vocab.text_to_token(buf);
++                    }
++                    if (token_multibyte != LLAMA_TOKEN_NULL) {
++                        output.push_back(token_multibyte);
++                    }
++                }
++            } else {
++                output.push_back(token);
++            }
++        };
++
+         if (tok_pre == LLAMA_VOCAB_PRE_TYPE_MMBERT) {
+             // Metaspace pre-tokenizer: a text starts with an escaped space, and each escaped space starts a new word
+             static const std::string space = "\xe2\x96\x81";
+@@ -1316,17 +1358,7 @@
+                 int wn = 0;
+                 if (vocab.find_bpe_words(wdata, wsize, wids, wn)) {
+                     for (int ci = 0; ci < wn; ++ci) {
+-                        llm_symbol sym;
+-                        sym.text = wdata;
+-                        sym.n = wsize;
+-                        sym.prev = final_prev_index;
+-                        sym.next = -1;
+-                        sym.id = wids[ci];
+-                        if (final_prev_index != -1) {
+-                            symbols_final[final_prev_index].next = symbols_final.size();
+-                        }
+-                        symbols_final.emplace_back(sym);
+-                        final_prev_index = (int) symbols_final.size() - 1;
++                        output.push_back(wids[ci]);
+                     }
+                     return;
+                 }
+@@ -1338,17 +1370,7 @@
+                 int cached_n = 0;
+                 if (pretok_cache.lookup(wdata, wsize, cached_ids, cached_n)) {
+                     for (int ci = 0; ci < cached_n; ++ci) {
+-                        llm_symbol sym;
+-                        sym.text = wdata;
+-                        sym.n = wsize;
+-                        sym.prev = final_prev_index;
+-                        sym.next = -1;
+-                        sym.id = cached_ids[ci];
+-                        if (final_prev_index != -1) {
+-                            symbols_final[final_prev_index].next = symbols_final.size();
+-                        }
+-                        symbols_final.emplace_back(sym);
+-                        final_prev_index = (int) symbols_final.size() - 1;
++                        output.push_back(cached_ids[ci]);
+                     }
+                     return;
+                 }
+@@ -1459,7 +1481,7 @@
+                 && wsize <= llm_bpe_pretok_cache::MAX_KEY
+                 && nsym_initial >= 3;
+ 
+-            // add the finished tokens to the final list keeping correct order for next and prev
++            // Emit surviving symbols in vector order. That matches the old prev/next walk.
+             for (auto & sym : symbols) {
+                 if (sym.n > 0) {
+                     if (cacheable) {
+@@ -1469,13 +1491,7 @@
+                             result_ids[result_n++] = sym.id;
+                         }
+                     }
+-                    sym.prev = final_prev_index;
+-                    sym.next = -1;
+-                    if (final_prev_index != -1) {
+-                        symbols_final[final_prev_index].next = symbols_final.size();
+-                    }
+-                    symbols_final.emplace_back(sym);
+-                    final_prev_index = symbols_final.size() - 1;
++                    emit_symbol(sym);
+                 }
+             }
+             if (cacheable && result_n > 0) {
+@@ -1495,48 +1511,7 @@
+                 process_word(word.data(), word.size());
+             }
+         }
+-
+-        symbols = symbols_final;
+-
+-        if (!symbols.empty()) {
+-            for (int i = 0; i != -1; i = symbols[i].next) {
+-                auto & symbol = symbols[i];
+-                if (symbol.n == 0) {
+-                    continue;
+-                }
+-
+-                if (use_id_pairs && symbol.id != LLAMA_TOKEN_NULL) {
+-                    output.push_back(symbol.id);
+-                    continue;
+-                }
+ 
+-                const std::string str = std::string(symbol.text, symbol.n);
+-                const auto token = vocab.text_to_token(str);
+-
+-                if (token == LLAMA_TOKEN_NULL && tok_pre == LLAMA_VOCAB_PRE_TYPE_SOPRANO) {
+-                    output.push_back(vocab.token_unk());
+-                } else if (token == LLAMA_TOKEN_NULL) {
+-                    for (auto j = str.begin(); j != str.end(); ++j) {
+-                        llama_token token_multibyte = LLAMA_TOKEN_NULL;
+-                        if (tokenizer.byte_encode) {
+-                            std::string byte_str(1, *j);
+-                            token_multibyte = vocab.text_to_token(byte_str);
+-                        } else {
+-                            // For non-byte-encoded BPE (e.g. gemma-4), byte tokens use <0xXX> format
+-                            static const char * hex = "0123456789ABCDEF";
+-                            const uint8_t ch = (uint8_t)*j;
+-                            const char buf[7] = { '<', '0', 'x', hex[ch >> 4], hex[ch & 15], '>', 0 };
+-                            token_multibyte = vocab.text_to_token(buf);
+-                        }
+-                        if (token_multibyte != LLAMA_TOKEN_NULL) {
+-                            output.push_back(token_multibyte);
+-                        }
+-                    }
+-                } else {
+-                    output.push_back(token);
+-                }
+-            }
+-        }
+     }
+ 
+ 
+@@ -1709,7 +1684,6 @@
+     const llm_tokenizer_bpe & tokenizer;
+ 
+     std::vector<llm_symbol> symbols;
+-    std::vector<llm_symbol> symbols_final;
+     llm_bigram_bpe::queue work_queue;
+     llm_bpe_pretok_cache pretok_cache;
+     bool pretok_cache_ready = false;

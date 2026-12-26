@@ -1,0 +1,17 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 16:30:00 -0800
+Subject: [PATCH] laya: dense neuron steer
+
+Add the residual after the feed-forward on laya.
+The decision head stays unhooked.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/models/laya.cpp b/src/models/laya.cpp
+--- a/src/models/laya.cpp
++++ b/src/models/laya.cpp
+@@ -189,3 +189,4 @@
+                 LLM_FFN_SEQ, il);
++        cur = build_neuron_residual(cur, il);
+ 
+         cur = ggml_add(ctx0, cur, ffn_inp);

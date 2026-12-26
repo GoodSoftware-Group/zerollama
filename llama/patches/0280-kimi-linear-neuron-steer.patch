@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 21:07:00 -0800
+Subject: [PATCH] kimi-linear: dense, routed, and shared neuron steer
+
+Add the residual on a dense lead down, after the router weight on a routed
+layer, and on the ungated shared down. The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3140,3 +3140,4 @@
+              arch == LLM_ARCH_K2_HORIZON ||
+-             arch == LLM_ARCH_MIMO2)) {
++             arch == LLM_ARCH_MIMO2 ||
++             arch == LLM_ARCH_KIMI_LINEAR)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/kimi-linear.cpp b/src/models/kimi-linear.cpp
+--- a/src/models/kimi-linear.cpp
++++ b/src/models/kimi-linear.cpp
+@@ -505,3 +505,4 @@
+                 NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         } else {
+@@ -520,4 +521,5 @@
+                 hparams.expert_weights_scale,
+                 (llama_expert_gating_func_type) hparams.expert_gating_func,
+-                il);
++                il,
++                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+             cb(moe_out, "ffn_moe_out", il);
+@@ -532,3 +532,4 @@
+                 cb(ffn_shexp, "ffn_shexp", il);
++                ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+ 
+                 cur = ggml_add(ctx0, moe_out, ffn_shexp);

@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 17:03:00 -0800
+Subject: [PATCH] arctic: dense and routed neuron steer
+
+Add the residual on the dense SwiGLU down before that branch's residual
+add, and the routed residual after the router weight. The live map is
+this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3023,5 +3023,5 @@
+              arch == LLM_ARCH_GLM4_MOE || arch == LLM_ARCH_OLMOE ||
+              arch == LLM_ARCH_PHIMOE || arch == LLM_ARCH_EXAONE_MOE ||
+              arch == LLM_ARCH_HUNYUAN_MOE || arch == LLM_ARCH_BAILINGMOE ||
+-             arch == LLM_ARCH_JAMBA)) {
++             arch == LLM_ARCH_JAMBA || arch == LLM_ARCH_ARCTIC)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/arctic.cpp b/src/models/arctic.cpp
+--- a/src/models/arctic.cpp
++++ b/src/models/arctic.cpp
+@@ -119,5 +119,6 @@
+                 NULL,
+                 LLM_FFN_SILU, LLM_FFN_PAR, il);
+         cb(cur, "ffn_out", il);
++        cur = build_neuron_residual(cur, il);
+ 
+         ggml_tensor * ffn_out = ggml_add(ctx0, cur, ffn_inp);
+@@ -139,6 +140,7 @@
+                 n_expert, n_expert_used,
+                 LLM_FFN_SILU, true,
+                 hparams.expert_weights_scale,
+-                LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX,
+-                il);
++                LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX,
++                il,
++                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+         cb(cur, "ffn_moe_out", il);

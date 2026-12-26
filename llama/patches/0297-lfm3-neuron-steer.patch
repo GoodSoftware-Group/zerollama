@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 00:55:00 -0800
+Subject: [PATCH] lfm3: dense neuron steer
+
+Add the residual after the dense down and before the optional sandwich
+post-norm. The shared LFM helper stays unhooked. The live map is this
+llama.cpp graph.
+---
+diff --git a/src/models/lfm3.cpp b/src/models/lfm3.cpp
+--- a/src/models/lfm3.cpp
++++ b/src/models/lfm3.cpp
+@@ -185,6 +185,7 @@
+         cb(ffn_norm_out, "model.layers.{}.ffn_norm", il);
+ 
+         ggml_tensor * ffn_out = build_lfm_dense_ffn(ffn_norm_out, il);
++        ffn_out = build_neuron_residual(ffn_out, il);
+ 
+         if (model.layers[il].ffn_post_norm) {
+             ffn_out = build_norm(ffn_out, model.layers[il].ffn_post_norm, NULL, LLM_NORM_RMS, il);

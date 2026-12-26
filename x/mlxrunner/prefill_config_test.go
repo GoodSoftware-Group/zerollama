@@ -71,6 +71,30 @@ func TestBuildTriePrefillSnapshotOffsets(t *testing.T) {
 			t.Fatalf("agent rotating offsets missing %d in %v", want, agentOffsets)
 		}
 	}
+	// The 65975-token gemma turn is past the 32k threshold, so interior
+	// snapshots are every 8192 tokens. The prompt end still has to be one
+	// of them or a cancelled prefill cannot park the prefix it reached.
+	const longPrompt = 65975
+	long := defaultPrefillConfig(longPrompt, 1024)
+	longOffsets := buildTriePrefillSnapshotOffsets(long, longPrompt, "hermes:20260922_223259_a963cf0f", 1024)
+	for _, want := range []int{8192, 65536, longPrompt - 4, longPrompt - 1} {
+		if !slices.Contains(longOffsets, want) {
+			t.Fatalf("long gemma offsets missing %d in %v", want, longOffsets)
+		}
+	}
+	// gemma4-large's generation stub is 7 tokens. The next turn diverges
+	// there. promptLen-4 and promptLen-1 are both past that point.
+	const stable = longPrompt - 7
+	withStable := withStablePrefixSnapshot(longOffsets, stable, longPrompt)
+	if !slices.Contains(withStable, stable) {
+		t.Fatalf("stable prefix %d missing from %v", stable, withStable)
+	}
+	if !slices.Contains(withStable, longPrompt-1) {
+		t.Fatalf("prompt end dropped from %v", withStable)
+	}
+	if got := withStablePrefixSnapshot(longOffsets, 0, longPrompt); len(got) != len(longOffsets) {
+		t.Fatalf("zero stable changed offsets")
+	}
 }
 
 func TestEffectivePrefillConfigLongPrompt(t *testing.T) {

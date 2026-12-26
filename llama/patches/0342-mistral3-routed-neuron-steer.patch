@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 15:20:00 -0800
+Subject: [PATCH] mistral3: routed neuron steer
+
+Steer the routed down before it is added to the residual.
+The shared tensors stay unused. The dense down stays the earlier hook.
+The live map for a dense file is the Go engine.
+---
+diff --git a/src/models/mistral3.cpp b/src/models/mistral3.cpp
+--- a/src/models/mistral3.cpp
++++ b/src/models/mistral3.cpp
+@@ -256,3 +256,4 @@
+                     model.layers[il].ffn_gate_exps_s,
+-                    model.layers[il].ffn_down_exps_s);
++                    model.layers[il].ffn_down_exps_s,
++                    nullptr, nullptr, 1e-5f, true);
+             cb(cur, "ffn_moe_out", il);
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3051,3 +3051,4 @@
+              arch == LLM_ARCH_RND1 ||
+-             arch == LLM_ARCH_NOMIC_BERT_MOE)) {
++             arch == LLM_ARCH_NOMIC_BERT_MOE ||
++             arch == LLM_ARCH_MISTRAL3)) {
+         ggml_tensor * steer_weights = weights;

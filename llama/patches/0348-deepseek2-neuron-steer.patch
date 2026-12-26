@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Wed, 3 Dec 2026 08:40:00 -0800
+Subject: [PATCH] deepseek2: dense-lead, routed, and shared neuron steer
+
+Opt only deepseek2 into the shared graph. deepseek2-ocr and mistral4 stay
+off until their own patches. The MTP block stays unhooked.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3166,3 +3166,4 @@
+              arch == LLM_ARCH_MISTRAL3 ||
+-             arch == LLM_ARCH_DFLASH)) {
++             arch == LLM_ARCH_DFLASH ||
++             arch == LLM_ARCH_DEEPSEEK2)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/deepseek2.cpp b/src/models/deepseek2.cpp
+--- a/src/models/deepseek2.cpp
++++ b/src/models/deepseek2.cpp
+@@ -633,9 +633,11 @@ llama_model_deepseek2::graph::graph(const llm_graph_params & params) :
+                 model.layers[il].ffn_gate, NULL, NULL,
+                 model.layers[il].ffn_down, NULL, NULL,
+                 NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
+-            // Dense-lead residual steer after SwiGLU, before residual add.
+-            cur = build_neuron_residual(cur, il);
+             cb(cur, "ffn_out", il);
++            // deepseek2-ocr and mistral4 reuse this graph.
++            if (model.arch == LLM_ARCH_DEEPSEEK2) {
++                cur = build_neuron_residual(cur, il);
++            }
+         } else {
+             // MoE branch
+             ggml_tensor * moe_out = build_moe_ffn(cur,
+@@ -650,7 +652,9 @@ llama_model_deepseek2::graph::graph(const llm_graph_params & params) :
+                 (llama_expert_gating_func_type) hparams.expert_gating_func,
+                 il,
+                 nullptr,
+-                model.layers[il].ffn_gate_up_exps);
++                model.layers[il].ffn_gate_up_exps,
++                nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f,
++                model.arch == LLM_ARCH_DEEPSEEK2);
+             cb(moe_out, "ffn_moe_out", il);
+ 
+             // FFN shared expert
+@@ -662,9 +666,11 @@ llama_model_deepseek2::graph::graph(const llm_graph_params & params) :
+                         model.layers[il].ffn_down_shexp, NULL, NULL,
+                         NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
+                 cb(ffn_shexp, "ffn_shexp", il);
+-                // Fused shared expert: no sigmoid gate (nullptr).
+-                ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
++                if (model.arch == LLM_ARCH_DEEPSEEK2) {
++                    ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
++                }
+ 
++                // Fused shared expert: no sigmoid gate (nullptr).
+                 cur = ggml_add(ctx0, moe_out, ffn_shexp);
+                 cb(cur, "ffn_out", il);
+             }

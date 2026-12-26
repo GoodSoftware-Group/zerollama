@@ -299,6 +299,18 @@ func mergeWithChild(node *trieNode, caches []cache.Cache, counter *int64) {
 	child.children = nil
 }
 
+// freeTrieSnapshots closes every snapshot in the trie and drops their bytes
+// from the eviction counter. Used when an unkeyed probe's temporary trie is
+// thrown away and the resident session's trie is put back.
+func freeTrieSnapshots(root *trieNode, counter *int64) {
+	walkNodes(root, func(n *trieNode) bool {
+		if n != nil && len(n.snapshots) > 0 {
+			n.setSnapshots(nil, counter)
+		}
+		return true
+	})
+}
+
 // walkNodes calls fn for every node in the trie (depth-first).
 // If fn returns false, the walk stops.
 func walkNodes(root *trieNode, fn func(*trieNode) bool) {

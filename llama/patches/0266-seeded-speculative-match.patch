@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 17:45:00 -0800
+Subject: [PATCH] seeded speculative match-accept
+
+A fixed seed has to emit the same tokens as plain decoding. Rejection
+sampling can keep a draft the target would not have drawn. Temperature
+0 already matches. An unset seed stays on rejection.
+---
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -947,7 +947,15 @@
+     }
+ 
+ 
+-    // at temp 0 both p and q are point masses, so rejection is the same as sample-and-match
++    // at temp 0 both p and q are point masses, so rejection is the same as sample-and-match.
++    // a fixed seed must emit the target's own samples, which sample-and-match already does.
++    // rejection can keep a draft token plain decoding would not have drawn.
+     bool use_spec_rejection() const {
+-        return task && task->params.sampling.temp > 0.0f;
++        if (!task || task->params.sampling.temp <= 0.0f) {
++            return false;
++        }
++        if (task->params.sampling.seed != LLAMA_DEFAULT_SEED) {
++            return false;
++        }
++        return true;
+     }

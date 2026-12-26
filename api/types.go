@@ -852,7 +852,7 @@ type ChatResponse struct {
 	// scheduler eviction so partial tool calls are not acted on as final.
 	PreemptedReason string `json:"preempted_reason,omitempty"`
 
-	// FinishDetails is mlx-serve loop-stop (`repetition_loop`). OpenAI finish_reason stays length.
+	// FinishDetails is mlx-serve loop-stop (`repetition_loop`). OpenAI finish_reason is stop.
 	FinishDetails *FinishDetails `json:"finish_details,omitempty"`
 
 	// StopSequence is the matched request stop string (Anthropic `/v1/messages` echo).
@@ -887,6 +887,9 @@ type ChatResponse struct {
 
 	// Compression is set when history was rewritten (summary or placeholder elide).
 	Compression *ChatCompressionMeta `json:"compression,omitempty"`
+
+	// NeuronExpertHits is layer → routed-expert selection count on the done chunk.
+	NeuronExpertHits map[int]int `json:"neuron_expert_hits,omitempty"`
 
 	Metrics
 }
@@ -947,6 +950,13 @@ type Options struct {
 	Stop             []string `json:"stop,omitempty"`
 	// LogitBias adds a constant to listed vocab ids before sampling (OpenAI logit_bias).
 	LogitBias map[int32]float32 `json:"logit_bias,omitempty"`
+
+	// Neurons are the request's MLP-channel steer list, before catalog resolution.
+	Neurons []NeuronPushRequest `json:"neurons,omitempty"`
+	// CalibrateResidual asks the Go engine to measure residual doses.
+	CalibrateResidual bool `json:"calibrate_residual,omitempty"`
+	// ResolvedNeurons are host-resolved steer pushes for this request.
+	ResolvedNeurons []NeuronPush `json:"resolved_neurons,omitempty"`
 }
 
 // Runner options which must be set when the model is loaded into memory
@@ -1909,7 +1919,7 @@ type GenerateResponse struct {
 	// scheduler eviction so partial tool calls are not acted on as final.
 	PreemptedReason string `json:"preempted_reason,omitempty"`
 
-	// FinishDetails is mlx-serve loop-stop (`repetition_loop`). OpenAI finish_reason stays length.
+	// FinishDetails is mlx-serve loop-stop (`repetition_loop`). OpenAI finish_reason is stop.
 	FinishDetails *FinishDetails `json:"finish_details,omitempty"`
 
 	// StopSequence is the matched request stop string (Anthropic `/v1/messages` echo).
@@ -1949,6 +1959,10 @@ type GenerateResponse struct {
 	// Logprobs contains log probability information for the generated tokens,
 	// if requested via the Logprobs parameter.
 	Logprobs []Logprob `json:"logprobs,omitempty"`
+
+	// ResidualMedians is layer → median leaving-residual L2, set when
+	// options.calibrate_residual is true and the Go engine measured the prompt.
+	ResidualMedians map[int]float32 `json:"residual_medians,omitempty"`
 
 	// Experimental: Image generation fields (may change or be removed)
 
@@ -2184,6 +2198,14 @@ func (opts *Options) FromMap(m map[string]any) error {
 				}
 				field.SetString(val)
 			case reflect.Slice:
+				if key == "neurons" {
+					parsed, err := ParseNeuronPushes(val)
+					if err != nil {
+						return fmt.Errorf("option %q: %w", key, err)
+					}
+					field.Set(reflect.ValueOf(parsed))
+					continue
+				}
 				slice, err := coerceStringSlice(val)
 				if err != nil {
 					return fmt.Errorf("option %q must be of type array", key)
@@ -2266,7 +2288,8 @@ func ValidateLegacyThinking(think *ThinkValue) error {
 	}
 }
 
-// FinishDetails names a stop that still uses finish_reason length (mlx-serve loop-stop).
+// FinishDetails names a loop stop. The public finish_reason is stop so a
+// client does not resubmit the session as a truncated reply.
 type FinishDetails struct {
 	Type string `json:"type"`
 }

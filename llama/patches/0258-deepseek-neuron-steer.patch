@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 17:08:00 -0800
+Subject: [PATCH] deepseek: lead, routed, and fused shared neuron steer
+
+Add the residual on a lead SwiGLU down before the residual add, the
+routed residual after the router weight, and the shared residual on the
+fused shared down. The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3023,4 +3023,5 @@
+              arch == LLM_ARCH_PHIMOE || arch == LLM_ARCH_EXAONE_MOE ||
+              arch == LLM_ARCH_HUNYUAN_MOE || arch == LLM_ARCH_BAILINGMOE ||
+-             arch == LLM_ARCH_JAMBA || arch == LLM_ARCH_ARCTIC)) {
++             arch == LLM_ARCH_JAMBA || arch == LLM_ARCH_ARCTIC ||
++             arch == LLM_ARCH_DEEPSEEK)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/deepseek.cpp b/src/models/deepseek.cpp
+--- a/src/models/deepseek.cpp
++++ b/src/models/deepseek.cpp
+@@ -134,5 +134,6 @@
+                     model.layers[il].ffn_down, NULL, NULL,
+                     NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         } else {
+             // MoE branch
+@@ -146,5 +147,6 @@
+                 LLM_FFN_SILU, false,
+                 hparams.expert_weights_scale,
+                 LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX,
+-                il);
++                il,
++                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+             cb(moe_out, "ffn_moe_out", il);
+@@ -158,5 +160,6 @@
+                         model.layers[il].ffn_down_shexp, NULL, NULL,
+                         NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
+                 cb(ffn_shexp, "ffn_shexp", il);
++                ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+ 
+                 cur = ggml_add(ctx0, moe_out, ffn_shexp);

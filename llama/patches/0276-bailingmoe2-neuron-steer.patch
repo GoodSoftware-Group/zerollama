@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 20:48:00 -0800
+Subject: [PATCH] bailingmoe2: lead, routed, and shared neuron steer
+
+Add the residual on a lead dense down, after the router weight on a routed
+layer, and on the ungated shared down. NextN stays unhooked. The live map
+is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3136,3 +3136,4 @@
+              arch == LLM_ARCH_GRANITE_SWA ||
+-             arch == LLM_ARCH_GRANITE_HYBRID)) {
++             arch == LLM_ARCH_GRANITE_HYBRID ||
++             arch == LLM_ARCH_BAILINGMOE2)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/bailingmoe2.cpp b/src/models/bailingmoe2.cpp
+--- a/src/models/bailingmoe2.cpp
++++ b/src/models/bailingmoe2.cpp
+@@ -155,4 +155,5 @@
+                     model.layers[il].ffn_down, NULL, NULL,
+                     NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         } else {
+@@ -167,4 +168,5 @@
+                 hparams.expert_weights_scale,
+                 (llama_expert_gating_func_type) hparams.expert_gating_func,
+-                il);
++                il,
++                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+             cb(moe_out, "ffn_moe_out", il);
+@@ -179,3 +179,4 @@
+                 cb(ffn_shexp, "ffn_shexp", il);
++                ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+ 
+                 cur = ggml_add(ctx0, moe_out, ffn_shexp);

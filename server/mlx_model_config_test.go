@@ -26,6 +26,29 @@ func TestEffectiveChatPromptBudgetCapsToModelMax(t *testing.T) {
 	}
 }
 
+func TestMLXPromptBudgetKeepsTheParkedPrefix(t *testing.T) {
+	m := &Model{
+		Config: model.ConfigV2{
+			ModelFormat: "safetensors",
+			ModelFamily: "gemma4",
+		},
+	}
+	opts := &api.Options{
+		Runner:     api.Runner{NumCtx: 81920},
+		NumPredict: 8192,
+	}
+	// The runner's soft context is the client cap. The model holds 131072.
+	got := effectiveChatPromptBudget(opts, m, 81920)
+	want := renderPromptTokenBudget(131072, 8192)
+	if got != want {
+		t.Fatalf("budget = %d want %d", got, want)
+	}
+	client := renderPromptTokenBudget(81920, 8192)
+	if got <= client {
+		t.Fatalf("budget %d still chops at the client context %d", got, client)
+	}
+}
+
 func TestMLXKeepAliveFloor(t *testing.T) {
 	mlx := &Model{Config: model.ConfigV2{ModelFormat: "safetensors"}}
 	gguf := &Model{Config: model.ConfigV2{ModelFormat: "gguf"}}

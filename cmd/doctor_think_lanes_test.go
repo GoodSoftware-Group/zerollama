@@ -71,6 +71,25 @@ func TestDoctorCheckEmptyThoughtMarkers(t *testing.T) {
 	}
 }
 
+func TestDoctorCheckThinkBudgetRetry(t *testing.T) {
+	n := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n++
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"message":     map[string]any{"content": "", "thinking": "loop"},
+			"done_reason": "length",
+		})
+	}))
+	t.Cleanup(srv.Close)
+	c := doctorCheckThinkBudgetRetry(srv.URL, doctorLoadedModel{Name: "m", SupportsThinking: true})
+	if c.Status != "warn" || !strings.Contains(c.Detail, "170") {
+		t.Fatalf("%+v", c)
+	}
+	if n != 2 {
+		t.Fatalf("want 2 arms, got %d", n)
+	}
+}
+
 func TestDoctorThinkLanes_Skip(t *testing.T) {
 	c := doctorCheckThinkOnContent("http://127.0.0.1:1", doctorLoadedModel{Name: "m"})
 	if c.Status != "ok" || !strings.Contains(c.Detail, "skipped") {

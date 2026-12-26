@@ -28,6 +28,16 @@ func TestClassifyTransientMLXError(t *testing.T) {
 	}
 }
 
+func TestScheduleErrorStatusHoldGPU(t *testing.T) {
+	hold := errors.New("mlx runner failed: mlx: HOLD_GPU failed\nError: uma lease begin (gpu): HOLD_GPU failed (exit: exit status 1)")
+	if got := scheduleErrorStatus(hold); got != http.StatusServiceUnavailable {
+		t.Fatalf("HOLD_GPU status=%d", got)
+	}
+	if got := scheduleErrorStatus(errors.New("weights corrupt")); got != http.StatusInternalServerError {
+		t.Fatalf("other status=%d", got)
+	}
+}
+
 func TestLoadCooldownSkipsUmaLease(t *testing.T) {
 	t.Setenv("ZEROLLAMA_LOAD_COOLDOWN", "10s")
 	s := InitScheduler(t.Context())

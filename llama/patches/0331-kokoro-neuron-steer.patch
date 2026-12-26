@@ -1,0 +1,17 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 15:10:00 -0800
+Subject: [PATCH] kokoro: dense neuron steer
+
+Add the residual after the stored feed-forward on kokoro.
+Later passes reuse that dose.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/models/kokoro.cpp b/src/models/kokoro.cpp
+--- a/src/models/kokoro.cpp
++++ b/src/models/kokoro.cpp
+@@ -128,3 +128,4 @@
+         cb(cur, "ffn_out", il);
++        cur = build_neuron_residual(cur, 0);
+ 
+         cur = ggml_add(ctx0, cur, ffn_inp);

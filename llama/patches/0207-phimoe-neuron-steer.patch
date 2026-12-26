@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Thu, 26 Nov 2026 20:34:00 -0800
+Subject: [PATCH] phimoe: routed FFN neuron steer
+
+Opt the shared Phi graph's MoE branch into the routed residual. The
+weight is the renormalized softmax top-k score, scaled when
+expert_weights_scale is not 1. Dense Phi-3 stays on its own hook.
+There is no shared expert. The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3020,3 +3020,4 @@
+              arch == LLM_ARCH_NEMOTRON_H || arch == LLM_ARCH_NEMOTRON_H_MOE ||
+-             arch == LLM_ARCH_GLM4_MOE || arch == LLM_ARCH_OLMOE)) {
++             arch == LLM_ARCH_GLM4_MOE || arch == LLM_ARCH_OLMOE ||
++             arch == LLM_ARCH_PHIMOE)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/phi3.cpp b/src/models/phi3.cpp
+--- a/src/models/phi3.cpp
++++ b/src/models/phi3.cpp
+@@ -151,5 +151,6 @@
+                     LLM_FFN_SILU, true,
+                     hparams.expert_weights_scale,
+                     LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX,
+-                    il);
++                    il,
++                    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+             cb(cur, "ffn_moe_out", il);

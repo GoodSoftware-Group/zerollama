@@ -45,8 +45,8 @@ type clmMLP struct {
 }
 
 var (
-	clmHeadsCache   sync.Map // path -> *CLMHeads
-	clmHeadsLoadMu  sync.Mutex
+	clmHeadsCache  sync.Map // path -> *CLMHeads
+	clmHeadsLoadMu sync.Mutex
 )
 
 // LoadCLMHeads loads (and caches) a CLM heads GGUF produced by scripts/convert_clm_heads_to_gguf.py.
@@ -69,6 +69,17 @@ func LoadCLMHeads(path string) (*CLMHeads, error) {
 	}
 	clmHeadsCache.Store(path, h)
 	return h, nil
+}
+
+// InvalidateCLMHeads drops a cached heads file so the next load reads the
+// bytes just written. LoadCLMHeads keys only on path, and a rewrite inside
+// the same mtime tick would otherwise keep the previous weights.
+func InvalidateCLMHeads(path string) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return
+	}
+	clmHeadsCache.Delete(path)
 }
 
 func loadCLMHeadsUncached(path string) (*CLMHeads, error) {

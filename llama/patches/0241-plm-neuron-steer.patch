@@ -1,0 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 13:23:00 -0800
+Subject: [PATCH] plm: dense FFN neuron steer
+
+Add the residual on the ReLU-squared down output before the residual
+add. RMS ffn_norm runs before the feed-forward. The live map is this
+llama.cpp graph.
+---
+diff --git a/src/models/plm.cpp b/src/models/plm.cpp
+--- a/src/models/plm.cpp
++++ b/src/models/plm.cpp
+@@ -171,5 +171,6 @@
+                 NULL,
+                 LLM_FFN_RELU_SQR, LLM_FFN_SEQ, il);
+         cb(cur, "ffn_out", il);
++        cur = build_neuron_residual(cur, il);
+ 
+         cur = ggml_add(ctx0, cur, ffn_inp);

@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 20:40:00 -0800
+Subject: [PATCH] granitehybrid: dense, routed, and shared neuron steer
+
+Add the residual before the residual scale on a dense layer, and after the
+router weight on a routed layer, plus the ungated shared residual. The live
+map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3135,3 +3135,4 @@
+              arch == LLM_ARCH_GRANITE_MOE ||
+-             arch == LLM_ARCH_GRANITE_SWA)) {
++             arch == LLM_ARCH_GRANITE_SWA ||
++             arch == LLM_ARCH_GRANITE_HYBRID)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/granite-hybrid.cpp b/src/models/granite-hybrid.cpp
+--- a/src/models/granite-hybrid.cpp
++++ b/src/models/granite-hybrid.cpp
+@@ -243,4 +243,5 @@
+                 model.layers[il].ffn_down, model.layers[il].ffn_down_b, model.layers[il].ffn_down_s,
+                 NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
+         cb(cur, "ffn_out", il);
++        cur = build_neuron_residual(cur, il);
+ 
+@@ -265,4 +266,5 @@
+                 model.layers[il].ffn_up_exps_s,
+                 model.layers[il].ffn_gate_exps_s,
+-                model.layers[il].ffn_down_exps_s);
++                model.layers[il].ffn_down_exps_s,
++                nullptr, nullptr, 1e-5f, true);
+         cb(moe_out, "ffn_moe_out", il);
+@@ -278,3 +278,4 @@
+             cb(ffn_shexp, "ffn_shexp", il);
++            ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+ 
+             cur = ggml_add(ctx0, moe_out, ffn_shexp);

@@ -88,7 +88,7 @@ model=qwen2.5:0.5b  build=0.30.11  (pre trap 77/78 fixes)
 - **56** — native doctor flags missing templates **and** passthrough `TEMPLATE {{ .Prompt }}` (no role framing); `doctor --repair-models --apply` installs family RENDERER when known (DeepSeek → deepseek3, Qwen3.5 → qwen3.5, …)
 - Core **35 / 53 / 61** — no check in `minefield_doctor.py` (upstream leaves them as hand-runs; see §2.1). Zerollama covers **53** in doctor; **35** / **54** / **61** (+ **60** cold/warm) via lab scripts; **55/61** arithmetic in doctor; **63** via history round-trip doctor; **09** documented (VL).
 
-Coverage lines from the tool are **not** a bill of health for the full registry (166 numbered traps as of 2026-10-15; upstream doctor implements ~70 IDs).
+Coverage lines from the tool are **not** a bill of health for the full registry (175 numbered traps as of 2026-11-22 on [PR #241](https://github.com/Blackwellboy/model-serving-minefield/pull/241); main is 168. Upstream doctor `TRAP_PATHS` still tops out ~163).
 
 ### 2.1 Core hand-runs (35 / 53 / 61) on zerollama
 
@@ -239,11 +239,11 @@ Zerollama strips **trailing** ` /think` / `/no_think` from assistant `content` /
 `zerollama doctor` includes minefield-style checks in-tree:
 
 1. **Serve identity** ([`cmd/doctor_serve_identity.go`](../../cmd/doctor_serve_identity.go)): **53** — who holds the port / version / start time
-2. **Readiness vs liveness** ([`cmd/doctor_readiness.go`](../../cmd/doctor_readiness.go)): **112** — TCP/PID is not `/api/version`+`/api/tags`; tags≠warm `/api/ps`
+2. **Readiness vs liveness** ([`cmd/doctor_readiness.go`](../../cmd/doctor_readiness.go)): **112** — TCP/PID is not `/api/version`+`/api/tags`; tags≠warm `/api/ps`; empty `/api/ps` after restart is **175**
 3. **Spec × slots on UMA** ([`cmd/doctor_spec_uma.go`](../../cmd/doctor_spec_uma.go)): **98** — `draft_max × n_parallel` product; warn in the contributor-crash region when speculative env is on
 4. **N-gram JSON / HTTP concurrency** ([`cmd/doctor_ngram.go`](../../cmd/doctor_ngram.go)): **138/157** warn if n-gram spec env is on; **135** prints engine slots vs client count
 5. **Model config traps** ([`internal/modelhealth/traps.go`](../../internal/modelhealth/traps.go)): **21**, **10**, **56**, **55/61** (arithmetic)
-6. **Live serving traps** ([`cmd/doctor_serving_traps.go`](../../cmd/doctor_serving_traps.go) + [`cmd/doctor_think_lanes.go`](../../cmd/doctor_think_lanes.go) + [`cmd/doctor_tool_ascii.go`](../../cmd/doctor_tool_ascii.go) + [`cmd/doctor_think_off_spill.go`](../../cmd/doctor_think_off_spill.go) + other `cmd/doctor_*.go`): **29**, **77**, **07**, **78**, **23**, **04/20/25**, **63**, **02**, **66**, **48**, **55/61**, **01/03**, **12/64/65**, **126**, **148**, **149**, **158**, **162**, **164**, **166**, **19**, **26**; trap **12** @ 512 when `ZEROLLAMA_DOCTOR_DEEP=1`
+6. **Live serving traps** ([`cmd/doctor_serving_traps.go`](../../cmd/doctor_serving_traps.go) + [`cmd/doctor_think_lanes.go`](../../cmd/doctor_think_lanes.go) + [`cmd/doctor_tool_ascii.go`](../../cmd/doctor_tool_ascii.go) + [`cmd/doctor_think_off_spill.go`](../../cmd/doctor_think_off_spill.go) + other `cmd/doctor_*.go`): **29**, **77**, **07**, **78**, **23**, **04/20/25**, **63**, **02**, **66**, **48**, **55/61**, **01/03**, **12/64/65**, **126**, **148**, **149**, **158**, **162**, **164**, **166**, **170**, **19**, **173**, **26**; trap **12** @ 512 when `ZEROLLAMA_DOCTOR_DEEP=1`
 
 ```bash
 ./zerollama doctor
@@ -335,6 +335,8 @@ python3 /tmp/zerollama-minefield-lab/minefield_doctor.py --base-url http://127.0
 | **162** | Think-on short answer in reasoning only | `covered via doctor` | `doctorCheckThinkOnContent` |
 | **164** | Thinking budget cut hides answer | `covered via doctor` | `doctorCheckThinkBudgetCut` (tiny `num_predict`) |
 | **166** | Per-call think switch splits prefix cache | `covered via doctor` | `doctorCheckThinkPrefixSplit` |
+| **170** | Cap-hit retry at 2× budget is a second loop | `covered via doctor` | `doctorCheckThinkBudgetRetry` |
+| **173** | Valid `tool_calls` ≠ correct tool | `covered via doctor` | `doctorCheckToolChoiceRelevance` |
 
 ### Model config / Core gaps (also in native doctor)
 
@@ -347,7 +349,8 @@ python3 /tmp/zerollama-minefield-lab/minefield_doctor.py --base-url http://127.0
 | **63** | `covered via doctor` | `doctorCheckReasoningRoundTrip` — thinking-only preserve; foreign gate 400 |
 | **09** | `documented` | VL image-pipeline confound (§2.1); no Mac live doctor yet |
 | **53** | `covered via doctor` | `doctorCheckServeIdentity` — pid/start/version of answering process |
-| **112** | `covered via doctor` | `doctorCheckModelReadiness` — version+tags vs TCP; tags≠`/api/ps` |
+| **112** | `covered via doctor` | `doctorCheckModelReadiness` — version+tags vs TCP; tags≠`/api/ps`; 2026-11-22 addendum: do not rewrite a correct host because the owner was stopped |
+| **175** | `covered via doctor` | Folded into readiness: empty `/api/ps` after restart drops the session model |
 | **98** | `covered via doctor` | `doctorCheckSpeculativeUMA` — draft_max × n_parallel on Darwin |
 | **110** | `documented` + script | [`scripts/minefield_bench_screen.sh`](../../scripts/minefield_bench_screen.sh) — refuse `:11434`/`:8081`; warn if a runner is already warm |
 | **79** | **mitigated** + `covered via doctor` | Clamp + `doctorCheckOversizedNumCtx` (oversized `num_ctx` silent empty) |
@@ -465,3 +468,23 @@ Registry **138 → 166**. Upstream doctor `TRAP_PATHS` is now **~70** IDs (was ~
 | **139–142, 144–145, 147, 150–152, 154, 156, 159–161, 163** | NCCL/Docker/SGLang/FlashInfer/NVFP4/ExLlama/JIT | **Skip** Mac Metal primary |
 
 Draft [PR #212](https://github.com/Blackwellboy/model-serving-minefield/pull/212) (bounded raw execution) is watch-only.
+
+---
+
+## 11. Upstream traps 167–175 (2026-12-11)
+
+Main registry **166 → 168**. [PR #241](https://github.com/Blackwellboy/model-serving-minefield/pull/241) (`refresh-20261122`) adds **169–175** plus a trap **112** addendum. Native `TRAP_PATHS` still maxes at **163**. Mac-actionable:
+
+| Trap | Topic | Zerollama action |
+|------|-------|------------------|
+| **167–168** | REXL3 pack-gate family exemption; `down --all` first group only | **Skip** Mac Metal primary (CUDA/pack-gate / ExLlama) |
+| **169** | Speculative speedup on greedy decode is not the workload speedup | Document: do not ship a drafter from temp=0 short-context think-off benches. Quote the agent/JSON/think-on arm. Adjacent **105 / 111 / 157**. Lab: [`scripts/minefield_bench_screen.sh`](../../scripts/minefield_bench_screen.sh) |
+| **170** | Retrying cap-hit think items at 2× budget is mostly a second loop | Live `doctorCheckThinkBudgetRetry` (`num_predict` 8 then 16). Score loop-rate separately from finished accuracy. Adjacent **164 / 12 / 16** |
+| **171** | Unpaired CIs hide a real sub-percent paired delta | Document with trap **35**: pair per-document (or per-item) diffs; small-n 4-point gaps are noise. [`scripts/minefield_agreement_floor.sh`](../../scripts/minefield_agreement_floor.sh) |
+| **172** | Agent wall-time tok/s is not decode speed | Document with **48 / 135**: output tokens / call wall includes prefill, queue, tools, stream. Use `eval_count / eval_duration`, not agent logs |
+| **173** | Valid tool call ≠ correct tool | Live `doctorCheckToolChoiceRelevance` — two tools, ask for `get_time`, warn if first call is `get_weather`. Adjacent **19 / 26** |
+| **174** | System-prompt drift turns a literal command into tool discovery | Document: pin assembled system/skills; A/B a frozen system vs “discover helpers” injection. Adjacent **04 / 56**. No live doctor (template is operator-owned) |
+| **175** | Restart without drain drops the session model | Folded into `doctorCheckModelReadiness` when `/api/ps` is empty. Drain or `keep_alive` before replacing serve; agents may report generic connection errors |
+| **112 addendum** | Correct endpoint whose owner was stopped | Same probe: do not rewrite `OLLAMA_HOST` because a watchdog stopped the process |
+
+Open upstream as of 2026-12-11: [PR #241](https://github.com/Blackwellboy/model-serving-minefield/pull/241) 169–175 not on `main` yet.

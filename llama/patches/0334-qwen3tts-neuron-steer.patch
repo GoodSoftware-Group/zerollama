@@ -1,0 +1,17 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 15:40:00 -0800
+Subject: [PATCH] qwen3tts: dense neuron steer
+
+Qwen3-TTS reuses the qwen3vl down.
+The codec head stays unhooked.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/models/qwen3vl.cpp b/src/models/qwen3vl.cpp
+--- a/src/models/qwen3vl.cpp
++++ b/src/models/qwen3vl.cpp
+@@ -143,3 +143,4 @@
+         cb(cur, "ffn_out", il);
+ 
++        // qwen3tts reuses this down. The codec head is not an address.
+         cur = build_neuron_residual(cur, il);

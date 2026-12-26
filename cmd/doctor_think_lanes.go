@@ -78,13 +78,67 @@ func doctorCheckThinkBudgetCut(base string, m doctorLoadedModel) doctorCheck {
 			Name:    name,
 			Status:  "warn",
 			Detail:  fmt.Sprintf("num_predict=24 think=true: empty content, thinking cut, done_reason=length (trap 164/12) on %s", m.Name),
-			FixHint: "raise the thinking budget; a cap that hits mid-thought removes the answer and can take longer",
+			FixHint: "raise the thinking budget; a cap that hits mid-thought removes the answer (trap 170: doubling the cap is often a second loop, not recovered accuracy)",
 		}
 	}
 	return doctorCheck{
 		Name:   name,
 		Status: "ok",
 		Detail: fmt.Sprintf("tiny-budget arm content=%d thinking=%d done_reason=%q on %s", len(content), len(thinking), done, m.Name),
+	}
+}
+
+// doctorCheckThinkBudgetRetry covers trap 170: retrying a length-capped think
+// arm at 2× num_predict often hits length again (a second loop, not recovered accuracy).
+func doctorCheckThinkBudgetRetry(base string, m doctorLoadedModel) doctorCheck {
+	const name = "serving trap-170 (cap-hit retry is a second loop)"
+	if !m.SupportsThinking {
+		return doctorCheck{
+			Name:   name,
+			Status: "ok",
+			Detail: fmt.Sprintf("%s does not advertise thinking — skipped", m.Name),
+		}
+	}
+	payload := func(n int) map[string]any {
+		return map[string]any{
+			"model": m.Name,
+			"messages": []map[string]string{
+				{"role": "user", "content": "What is 17*19? Show the arithmetic, then the number."},
+			},
+			"stream":  false,
+			"think":   true,
+			"options": map[string]any{"temperature": 0, "num_predict": n},
+		}
+	}
+	first, err := doctorChatOnce(base, payload(8))
+	if err != nil {
+		return doctorCheck{Name: name, Status: "warn", Detail: "probe failed: " + err.Error()}
+	}
+	if doctorDoneReason(first) != "length" {
+		return doctorCheck{
+			Name:   name,
+			Status: "ok",
+			Detail: fmt.Sprintf("num_predict=8 did not hit length (done_reason=%q) — skipped retry on %s", doctorDoneReason(first), m.Name),
+		}
+	}
+	second, err := doctorChatOnce(base, payload(16))
+	if err != nil {
+		return doctorCheck{Name: name, Status: "warn", Detail: "2× retry failed: " + err.Error()}
+	}
+	content := strings.TrimSpace(doctorMessageString(second, "content"))
+	done := doctorDoneReason(second)
+	if content == "" && done == "length" {
+		return doctorCheck{
+			Name:    name,
+			Status:  "warn",
+			Detail:  fmt.Sprintf("num_predict 8 then 16 both done_reason=length with empty content on %s (trap 170)", m.Name),
+			FixHint: "do not treat a 2× budget retry as recovered accuracy; score loop-rate separately from finished items",
+		}
+	}
+	return doctorCheck{
+		Name:   name,
+		Status: "ok",
+		Detail: fmt.Sprintf("2× retry content=%d done_reason=%q on %s", len(content), done, m.Name),
 	}
 }
 

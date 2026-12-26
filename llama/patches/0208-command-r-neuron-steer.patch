@@ -1,0 +1,18 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Thu, 26 Nov 2026 20:39:00 -0800
+Subject: [PATCH] command-r: dense FFN neuron steer
+
+Add the residual on the SwiGLU down output before it joins the layer
+input and the attention output. The live map is this llama.cpp graph.
+---
+diff --git a/src/models/command-r.cpp b/src/models/command-r.cpp
+--- a/src/models/command-r.cpp
++++ b/src/models/command-r.cpp
+@@ -111,4 +111,6 @@
+                     model.layers[il].ffn_down, NULL, NULL,
+                     NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++            // Column before the parallel residual (layer input + attention + FFN).
++            cur = build_neuron_residual(cur, il);
+         }

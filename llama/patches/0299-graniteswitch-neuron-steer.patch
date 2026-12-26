@@ -1,0 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 01:12:00 -0800
+Subject: [PATCH] graniteswitch: dense neuron steer
+
+Add the residual after the switched down and before the residual scale.
+The adapter router stays unhooked. The live map is this llama.cpp graph.
+---
+diff --git a/src/models/granite-switch.cpp b/src/models/granite-switch.cpp
+--- a/src/models/granite-switch.cpp
++++ b/src/models/granite-switch.cpp
+@@ -404,6 +404,7 @@
+     ggml_tensor * gu = ggml_mul(ctx0, g, u);
+     cur = build_switched_lora_mm(layer.ffn_down, sl.a_down, sl.b_down, gu, adapter_ids);
+     cb(cur, "ffn_out", il);
++    cur = build_neuron_residual(cur, il);
+ 
+     if (hparams.f_residual_scale) {
+         cur = ggml_scale(ctx0, cur, hparams.f_residual_scale);

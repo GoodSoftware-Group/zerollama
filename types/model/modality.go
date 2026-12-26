@@ -87,3 +87,7 @@ const (
 	// See docs/design/media/comfyui-image-backend.md.
 	BackendComfyUI = "comfyui"
 )
+
+// BackendPathNeuronCatalog is the ConfigV2.BackendPaths key for a per-model
+// measured neuron catalog (backend_paths.neuron_catalog).
+const BackendPathNeuronCatalog = "neuron_catalog"

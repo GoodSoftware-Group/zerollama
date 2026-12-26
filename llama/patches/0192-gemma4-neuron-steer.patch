@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Tue, 24 Nov 2026 23:30:00 -0800
+Subject: [PATCH] gemma4: dense + MoE residual neuron steer
+
+Dense branch: raw * W_down[:, n] before post_ffw_norm_1 (MoE layers)
+or before the outer post_ffw_norm (dense-only layers). Expert branch:
+scale_e * w_e * raw * W_e[:, n] after the routing weight mul; when
+ffn_down_exps.scale is present, multiply a copy of weights by the
+gathered scale for the residual only. Depends on 0189 MoE residual
+helpers and 0190 OPENAI_MOE opt-in.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3016,7 +3016,18 @@
+     if (apply_neuron_steer && !weight_before_ffn &&
+             (arch == LLM_ARCH_LLAMA || arch == LLM_ARCH_QWEN2MOE ||
+              arch == LLM_ARCH_QWEN3MOE || arch == LLM_ARCH_QWEN35MOE ||
+-             arch == LLM_ARCH_QWEN3NEXT || arch == LLM_ARCH_OPENAI_MOE)) {
+-        experts = build_neuron_moe_residual(experts, selected_experts, weights, n_expert, il);
++             arch == LLM_ARCH_QWEN3NEXT || arch == LLM_ARCH_OPENAI_MOE ||
++             arch == LLM_ARCH_GEMMA4)) {
++        ggml_tensor * steer_weights = weights;
++        // Gemma 4 applies ffn_down_exps.scale inside build_lora_mm_id before
++        // experts *= weights. The residual must use scale_e * w_e.
++        if (arch == LLM_ARCH_GEMMA4 && down_exps_s) {
++            const int64_t n_tokens = experts->ne[2];
++            ggml_tensor * s = ggml_reshape_3d(ctx0, down_exps_s, 1, n_expert, 1);
++            s = ggml_repeat_4d(ctx0, s, 1, n_expert, n_tokens, 1);
++            s = ggml_get_rows(ctx0, s, selected_experts);
++            steer_weights = ggml_mul(ctx0, weights, s);
++        }
++        experts = build_neuron_moe_residual(experts, selected_experts, steer_weights, n_expert, il);
+         cb(experts, "ffn_moe_neuron", il);
+     }
+diff --git a/src/models/gemma4.cpp b/src/models/gemma4.cpp
+--- a/src/models/gemma4.cpp
++++ b/src/models/gemma4.cpp
+@@ -334,6 +334,8 @@
+                     model.layers[il].ffn_down, nullptr, model.layers[il].ffn_down_s,
+                     nullptr,
+                     LLM_FFN_GELU, LLM_FFN_PAR, il);
++            // Dense residual steer before post_ffw_norm_1.
++            cur_mlp = build_neuron_residual(cur_mlp, il);
+             cur_mlp = build_norm(cur_mlp,
+                     model.layers[il].ffn_post_norm_1, nullptr,
+                     LLM_NORM_RMS, il);
+@@ -366,7 +368,8 @@
+                     model.layers[il].ffn_gate_up_exps,
+                     model.layers[il].ffn_up_exps_s,
+                     model.layers[il].ffn_gate_exps_s,
+-                    model.layers[il].ffn_down_exps_s);
++                    model.layers[il].ffn_down_exps_s,
++                    nullptr, nullptr, 1e-5f, true);
+             cur_moe = build_norm(cur_moe,
+                     model.layers[il].ffn_post_norm_2, nullptr,
+                     LLM_NORM_RMS, il);
+@@ -387,6 +390,8 @@
+                     nullptr,
+                     LLM_FFN_GELU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++            // Dense residual steer before outer post_ffw_norm.
++            cur = build_neuron_residual(cur, il);
+         }
+         cur = build_norm(cur,
+                 model.layers[il].ffn_post_norm, nullptr,

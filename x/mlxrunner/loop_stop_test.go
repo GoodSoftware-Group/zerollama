@@ -125,4 +125,7 @@ func TestCompletionStopKind(t *testing.T) {
 	if got := completionStopKind(0, finishDetailsRepetitionLoop, "STOP"); got != stopKindRepetition {
 		t.Fatalf("loop wins over stop seq: %q", got)
 	}
+	if loopStopDoneReason() != 0 {
+		t.Fatal("repetition loop must finish as stop so Hermes does not resubmit the session")
+	}
 }

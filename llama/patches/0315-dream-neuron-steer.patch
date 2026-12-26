@@ -1,0 +1,18 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 12:45:00 -0800
+Subject: [PATCH] dream: dense neuron steer
+
+Add the residual after the SwiGLU down on dream.
+Non-causal attention stays unhooked.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/models/dream.cpp b/src/models/dream.cpp
+--- a/src/models/dream.cpp
++++ b/src/models/dream.cpp
+@@ -111,4 +111,5 @@
+         cb(cur, "ffn_out", il);
++        cur = build_neuron_residual(cur, il);
+ 
+         cur = ggml_add(ctx0, cur, ffn_inp);
+ 

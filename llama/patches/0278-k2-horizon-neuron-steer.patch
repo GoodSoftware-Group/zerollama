@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 21:00:00 -0800
+Subject: [PATCH] k2-horizon: dense, routed, and shared neuron steer
+
+Add the residual on a dense down, after the router weight on a routed layer,
+and on the ungated shared down when the shared expert is present. The live
+map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3138,3 +3138,4 @@
+              arch == LLM_ARCH_BAILINGMOE2 ||
+-             arch == LLM_ARCH_LAGUNA)) {
++             arch == LLM_ARCH_LAGUNA ||
++             arch == LLM_ARCH_K2_HORIZON)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/k2-horizon.cpp b/src/models/k2-horizon.cpp
+--- a/src/models/k2-horizon.cpp
++++ b/src/models/k2-horizon.cpp
+@@ -315,5 +315,6 @@
+                     hparams.expert_weights_scale,
+                     (llama_expert_gating_func_type) hparams.expert_gating_func,
+-                    il);
++                    il,
++                    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+ 
+             if (layer.ffn_gate_shexp) {
+@@ -324,3 +325,4 @@
+                         NULL,
+                         LLM_FFN_SILU, LLM_FFN_PAR, il);
++                ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+                 cur = ggml_add(ctx0, moe_out, ffn_shexp);
+@@ -334,3 +336,4 @@
+                     NULL,
+                     LLM_FFN_SILU, LLM_FFN_PAR, il);
++            cur = build_neuron_residual(cur, il);
+         }

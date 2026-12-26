@@ -33,6 +33,22 @@ func TestSoftPreemptBindCancelTake(t *testing.T) {
 	}
 }
 
+func TestKeyedBeginCancelsUnkeyed(t *testing.T) {
+	t.Parallel()
+	g := newMLXAgentGate()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	g.bindPreemptCancel("gemma4:26b-optiq", "", cancel)
+	g.begin("gemma4:26b-optiq", "hermes:20260922_223259_a963cf0f", mlxClassBackground, mlxQoS{})
+
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("keyed session did not cancel the unkeyed prefill")
+	}
+}
+
 func TestMaybeEnqueueGeneratePreempted(t *testing.T) {
 	t.Parallel()
 	s := &Server{sched: InitScheduler(t.Context())}
@@ -50,7 +66,7 @@ func TestMaybeEnqueueGeneratePreempted(t *testing.T) {
 	sent := false
 	start := time.Now().Add(-2 * time.Second)
 	loaded := time.Now().Add(-time.Second)
-	if !s.maybeEnqueueGeneratePreempted(ch, m, opts, "m", "partial", &sent, start, loaded, nil) {
+	if !s.maybeEnqueueGeneratePreempted(context.Background(), ch, m, opts, "m", "partial", &sent, start, loaded, nil) {
 		t.Fatal("expected preempt handled")
 	}
 	if !sent {

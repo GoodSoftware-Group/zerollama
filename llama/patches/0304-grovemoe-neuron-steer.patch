@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 10:55:00 -0800
+Subject: [PATCH] grovemoe: routed neuron steer
+
+Add the residual after the router weight on the routed down. Top-k stays
+on the sigmoid scores. The chunk experts stay unhooked. The live map is
+this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3158,3 +3158,4 @@
+              arch == LLM_ARCH_GROK ||
+-             arch == LLM_ARCH_KOLIBRI1)) {
++             arch == LLM_ARCH_KOLIBRI1 ||
++             arch == LLM_ARCH_GROVEMOE)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/grovemoe.cpp b/src/models/grovemoe.cpp
+--- a/src/models/grovemoe.cpp
++++ b/src/models/grovemoe.cpp
+@@ -143,6 +143,7 @@
+                 hparams.expert_weights_scale,
+                 LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX,
+                 il,
+-                probs);
++                probs,
++                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+         cb(moe_out, "ffn_moe_out", il);
+         cur = moe_out;

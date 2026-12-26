@@ -1,0 +1,16 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 14:20:00 -0800
+Subject: [PATCH] eurobert: dense neuron steer
+
+Add the residual after the feed-forward on eurobert.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/models/eurobert.cpp b/src/models/eurobert.cpp
+--- a/src/models/eurobert.cpp
++++ b/src/models/eurobert.cpp
+@@ -98,3 +98,4 @@
+         cb(cur, "ffn_out", il);
++        cur = build_neuron_residual(cur, il);
+ 
+         cur = ggml_add(ctx0, cur, ffn_inp);

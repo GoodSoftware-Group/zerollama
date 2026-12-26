@@ -1,0 +1,17 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 14:10:00 -0800
+Subject: [PATCH] neo-bert: dense neuron steer
+
+Add the residual after the feed-forward on neo-bert.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/models/neo-bert.cpp b/src/models/neo-bert.cpp
+--- a/src/models/neo-bert.cpp
++++ b/src/models/neo-bert.cpp
+@@ -107,4 +107,5 @@
+                 LLM_FFN_SWIGLU, LLM_FFN_SEQ, il);
++        cur = build_neuron_residual(cur, il);
+ 
+         // attentions bypass the intermediate layer
+         cur = ggml_add(ctx0, cur, ffn_inp);

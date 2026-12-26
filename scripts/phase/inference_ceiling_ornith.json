@@ -1,0 +1,25 @@
+{
+  "note": "Published Ornith-1.5-35B-A3B EXL3 4 bpw sizes on an Arc B390 (115 GB/s measured). Arithmetic check only. This is not a zerollama target and not a GGUF.",
+  "bandwidth_gbs": 115,
+  "peak_tflops": 35.8,
+  "mfu": 0.5,
+  "dense_gb": 0.758,
+  "experts_gb": 16.26,
+  "top_k": 8,
+  "n_experts": 256,
+  "lm_head_gb": 0.382,
+  "active_params_b": 2.43,
+  "attn_layers": 10,
+  "attn_heads": 16,
+  "head_dim": 256,
+  "kv_bytes_per_token": 10240,
+  "draft_layer_gb": 0.03,
+  "spec": [
+    {"drafts": 0, "accept": 1.0, "draft_head_gb": 0},
+    {"drafts": 1, "accept": 1.85, "draft_head_gb": 0.382},
+    {"drafts": 1, "accept": 1.85, "draft_head_gb": 0.04775},
+    {"drafts": 2, "accept": 2.5, "draft_head_gb": 0.04775}
+  ],
+  "contexts": [0, 262144],
+  "concurrency": [1, 4]
+}

@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Thu, 26 Nov 2026 19:43:00 -0800
+Subject: [PATCH] glm4: dense FFN neuron steer
+
+Add the residual on the SwiGLU down output before ffn_post_norm. NextN
+layers stay out of the forward. The live map is this llama.cpp graph.
+---
+diff --git a/src/models/glm4.cpp b/src/models/glm4.cpp
+--- a/src/models/glm4.cpp
++++ b/src/models/glm4.cpp
+@@ -139,6 +139,8 @@
+                     model.layers[il].ffn_down, NULL, NULL,
+                     NULL, LLM_FFN_SWIGLU, LLM_FFN_SEQ, il);
+             cb(cur, "ffn_out", il);
++            // Column before ffn_post_norm. Dose 1 is the offset before that norm.
++            cur = build_neuron_residual(cur, il);
+ 
+             // Post-MLP norm
+             cur = build_norm(cur, model.layers[il].ffn_post_norm, NULL, LLM_NORM_RMS, il);

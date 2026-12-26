@@ -1,0 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 16:41:00 -0800
+Subject: [PATCH] deci: dense FFN neuron steer
+
+Add the residual on the SwiGLU down output before the residual add.
+Layers with no feed-forward stay unhooked. The live map is this
+llama.cpp graph.
+---
+diff --git a/src/models/deci.cpp b/src/models/deci.cpp
+--- a/src/models/deci.cpp
++++ b/src/models/deci.cpp
+@@ -159,5 +159,6 @@
+                 model.layers[il].ffn_down, model.layers[il].ffn_down_b, NULL,
+                 NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         }
+         cur = ggml_add(ctx0, cur, ffn_inp);

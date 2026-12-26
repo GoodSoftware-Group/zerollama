@@ -79,6 +79,103 @@ func TestTryExtendLiveSessionRejectsStubRewrite(t *testing.T) {
 	}
 }
 
+// The parked window ends on a snapshot behind the generation stub. The next
+// turn replaces that stub and is much longer than the 512-token slack. The
+// tokens already in the window are still this prompt, so the gap is prefilled
+// instead of freeing the window.
+func TestTryExtendKeepsPrefixShortOfTheStub(t *testing.T) {
+	env := newSlidingWindowEnv()
+	kvc := env.kvc
+	kvc.ensureRoot()
+	kvc.lastPromptCacheKey = "hermes:20260922_223259_a963cf0f"
+
+	prompt := make([]int32, 600)
+	for i := range prompt {
+		prompt[i] = int32(i + 1)
+	}
+	const cached = 80
+	feedAll(kvc.caches, prompt[:cached])
+	node := kvc.root.appendChild(kvc.key(prompt[:cached]), cached)
+	kvc.activePath = []*trieNode{kvc.root, node}
+	kvc.lastSessionInputs = append([]int32(nil), prompt...)
+
+	next := append(append([]int32{}, prompt[:590]...), 9001, 9002)
+	session, ok := kvc.tryExtendLiveSession(4, next)
+	if !ok || session == nil || !session.fastPath || session.cachedPrefix != cached {
+		cachedPrefix, fast := 0, false
+		if session != nil {
+			cachedPrefix, fast = session.cachedPrefix, session.fastPath
+		}
+		t.Fatalf("cached=%d fast=%v ok=%v want %d", cachedPrefix, fast, ok, cached)
+	}
+	if got := kvc.minCacheOffset(); got != cached {
+		t.Fatalf("offset=%d want %d", got, cached)
+	}
+}
+
+// The previous prompt is still in lastSessionInputs and the next turn
+// diverges more than the stub slack before that end. The live window
+// already stops on the shared prefix, so the gap is prefilled.
+func TestTryExtendKeepsLivePrefixPastStubSlack(t *testing.T) {
+	env := newSlidingWindowEnv()
+	kvc := env.kvc
+	kvc.ensureRoot()
+	kvc.lastPromptCacheKey = "hermes:20260922_223259_a963cf0f"
+
+	prompt := make([]int32, 2000)
+	for i := range prompt {
+		prompt[i] = int32(i + 1)
+	}
+	const cached = 1000
+	feedAll(kvc.caches, prompt[:cached])
+	node := kvc.root.appendChild(kvc.key(prompt[:cached]), cached)
+	kvc.activePath = []*trieNode{kvc.root, node}
+	kvc.lastSessionInputs = append([]int32(nil), prompt...)
+
+	next := append(append([]int32{}, prompt[:1400]...), 9001, 9002)
+	session, ok := kvc.tryExtendLiveSession(4, next)
+	if !ok || session == nil || !session.fastPath || session.cachedPrefix != cached {
+		cachedPrefix, fast := 0, false
+		if session != nil {
+			cachedPrefix, fast = session.cachedPrefix, session.fastPath
+		}
+		t.Fatalf("cached=%d fast=%v ok=%v want %d", cachedPrefix, fast, ok, cached)
+	}
+	if got := kvc.minCacheOffset(); got != cached {
+		t.Fatalf("offset=%d want %d", got, cached)
+	}
+
+	// The window still holds the rewritten tail. Rewinding it would throw
+	// away a finished prefill for an overlap the slack already rejected.
+	feedAll(kvc.caches, prompt[cached:])
+	if _, ok := kvc.tryExtendLiveSession(4, next); ok {
+		t.Fatal("expected reject when the live cache extends past the rewrite")
+	}
+}
+
+func TestRewindViaSnapshotsLeavesCacheWhenNoSnapshot(t *testing.T) {
+	env := newSlidingWindowEnv()
+	kvc := env.kvc
+	kvc.ensureRoot()
+	many := make([]int32, 12)
+	for i := range many {
+		many[i] = int32(i + 1)
+	}
+	feedAll(kvc.caches, many)
+	before := kvc.minCacheOffset()
+	if before == 0 {
+		t.Fatal("setup produced an empty cache")
+	}
+	path := []*trieNode{{}, {endOffset: before, tokens: make([]trieKey, before)}}
+	path[1].parent = path[0]
+	if kvc.rewindCachesViaSnapshots(path, 4) {
+		t.Fatal("rewind without a snapshot should fail")
+	}
+	if got := kvc.minCacheOffset(); got != before {
+		t.Fatalf("offset=%d want %d", got, before)
+	}
+}
+
 func TestRewindCachesToFreesOnFailure(t *testing.T) {
 	env := newSlidingWindowEnv()
 	kvc := env.kvc

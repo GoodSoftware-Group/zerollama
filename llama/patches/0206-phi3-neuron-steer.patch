@@ -1,0 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Thu, 26 Nov 2026 20:29:00 -0800
+Subject: [PATCH] phi3: dense FFN neuron steer
+
+Add the residual on the fused SwiGLU down output before the residual
+add. The MoE branch of this graph is PhiMoE and stays unhooked. The
+live map is this llama.cpp graph.
+---
+diff --git a/src/models/phi3.cpp b/src/models/phi3.cpp
+--- a/src/models/phi3.cpp
++++ b/src/models/phi3.cpp
+@@ -137,4 +137,6 @@
+                     NULL,
+                     LLM_FFN_SWIGLU, LLM_FFN_SEQ, il);
+             cb(cur, "ffn_out", il);
++            // Dense Phi-3 only. PhiMoE takes the gate_inp branch below.
++            cur = build_neuron_residual(cur, il);
+         } else {

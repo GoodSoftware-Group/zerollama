@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 23:46:00 -0800
+Subject: [PATCH] cohere2moe: dense, routed, and shared neuron steer
+
+Add the residual on a lead dense down, after the router weight on a
+routed layer, and on the ungated shared down. The half-scale that
+averages the routed and shared outputs stays after the hook. The MTP
+block stays unhooked. The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3151,3 +3151,4 @@
+              arch == LLM_ARCH_DEEPSEEK41 ||
+-             arch == LLM_ARCH_BAILINGMOE3)) {
++             arch == LLM_ARCH_BAILINGMOE3 ||
++             arch == LLM_ARCH_COHERE2MOE)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/cohere2moe.cpp b/src/models/cohere2moe.cpp
+--- a/src/models/cohere2moe.cpp
++++ b/src/models/cohere2moe.cpp
+@@ -213,4 +213,5 @@
+                     layer.ffn_down, nullptr, layer.ffn_down_s,
+                     nullptr, LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         } else {
+@@ -229,4 +230,5 @@
+                     layer.ffn_up_exps_s,
+                     layer.ffn_gate_exps_s,
+-                    layer.ffn_down_exps_s);
++                    layer.ffn_down_exps_s,
++                    nullptr, nullptr, 1e-5f, true);
+             cb(cur, "ffn_moe_out", il);
+@@ -241,3 +241,4 @@
+                 cb(ffn_shexp, "ffn_shexp", il);
++                ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+ 
+                 cur = ggml_add(ctx0, cur, ffn_shexp);

@@ -28,6 +28,20 @@ func TestWrapRunnerErrPrefersContextCancelOverStaleStatus(t *testing.T) {
 	}
 }
 
+func TestCompletionEndedErr(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := completionEndedErr(false, ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled stream err = %v", err)
+	}
+	if err := completionEndedErr(true, ctx); err != nil {
+		t.Fatalf("done chunk err = %v", err)
+	}
+	if err := completionEndedErr(false, context.Background()); err == nil || !strings.Contains(err.Error(), "before done") {
+		t.Fatalf("closed stream err = %v", err)
+	}
+}
+
 func TestWrapRunnerErrUsesStatusWhenContextAlive(t *testing.T) {
 	status := llm.NewStatusWriter(nil)
 	status.SetLastError("MLX: Failed to load symbol: mlx_array_free")
@@ -64,5 +78,16 @@ func TestCompletionDecodesResponseLargerThanScannerLimit(t *testing.T) {
 	}
 	if len(got.Tokens) != tokenCount {
 		t.Fatalf("got %d tokens, want %d", len(got.Tokens), tokenCount)
+	}
+}
+
+func TestClientExitedAfterReap(t *testing.T) {
+	client := &Client{done: make(chan struct{})}
+	if client.Exited() {
+		t.Fatal("running client reported exited")
+	}
+	close(client.done)
+	if !client.Exited() {
+		t.Fatal("reaped client reported running")
 	}
 }

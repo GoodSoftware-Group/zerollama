@@ -1,0 +1,606 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Tue, 24 Nov 2026 21:00:00 -0800
+Subject: [PATCH] moe: routed residual neuron steer after expert weight mul
+
+Map stimulus is routing_weight * raw * W_down_e[:, n]. Trunk build_moe_ffn
+opts in; MTP stays off. Shared expert uses a second host vector times the
+same gate. Depends on dense neuron_steer from 0187.
+---
+diff --git a/include/llama.h b/include/llama.h
+--- a/include/llama.h	2026-11-24 21:11:40
++++ b/include/llama.h	2026-11-24 21:11:40
+@@ -795,6 +795,14 @@
+                      const float * data,
+                          int32_t   n_embd);
+ 
++    // MoE: expert >= 0 is a routed expert; expert == -1 is the shared expert.
++    LLAMA_API void llama_set_neuron_expert_residual(
++            struct llama_context * ctx,
++                         int32_t   il,
++                         int32_t   expert,
++                     const float * data,
++                         int32_t   n_embd);
++
+     LLAMA_API void llama_clear_neuron_residuals(
+             struct llama_context * ctx);
+ 
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+--- a/src/llama-context.cpp	2026-11-24 21:11:40
++++ b/src/llama-context.cpp	2026-11-24 21:11:40
+@@ -2074,6 +2074,26 @@
+     neuron_steer.set(il, data, n_embd);
+ }
+ 
++void llama_context::set_neuron_expert_residual(int32_t il, int32_t expert, const float * data, int32_t n_embd) {
++    const int32_t n_layer = (int32_t) model.hparams.n_layer();
++    const int32_t n_embd_model = (int32_t) model.hparams.n_embd;
++    const int32_t n_expert = (int32_t) model.hparams.n_expert;
++    neuron_steer.ensure(n_layer, n_embd_model);
++    if (n_embd != n_embd_model) {
++        LLAMA_LOG_WARN("%s: n_embd %d != model %d\n", __func__, n_embd, n_embd_model);
++        return;
++    }
++    if (expert == -1) {
++        neuron_steer.set_shared(il, data, n_embd);
++        return;
++    }
++    if (n_expert <= 0) {
++        LLAMA_LOG_WARN("%s: model has no experts\n", __func__);
++        return;
++    }
++    neuron_steer.set_expert(il, expert, data, n_embd, n_expert);
++}
++
+ void llama_context::clear_neuron_residuals() {
+     neuron_steer.clear();
+ }
+@@ -5270,6 +5290,18 @@
+         return;
+     }
+     ctx->set_neuron_residual(il, data, n_embd);
++}
++
++void llama_set_neuron_expert_residual(
++        llama_context * ctx,
++              int32_t   il,
++              int32_t   expert,
++          const float * data,
++              int32_t   n_embd) {
++    if (ctx == nullptr) {
++        return;
++    }
++    ctx->set_neuron_expert_residual(il, expert, data, n_embd);
+ }
+ 
+ void llama_clear_neuron_residuals(llama_context * ctx) {
+diff --git a/src/llama-context.h b/src/llama-context.h
+--- a/src/llama-context.h	2026-11-24 21:11:40
++++ b/src/llama-context.h	2026-11-24 21:11:40
+@@ -165,6 +165,7 @@
+     // Dense Llama residual steer: set one layer's residual vector (n_embd floats).
+     // Clear all layers with clear_neuron_residuals. Graph inputs read these each decode.
+     void set_neuron_residual(int32_t il, const float * data, int32_t n_embd);
++    void set_neuron_expert_residual(int32_t il, int32_t expert, const float * data, int32_t n_embd);
+     void clear_neuron_residuals();
+ 
+     // process a single ubatch with a specific graph type
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp	2026-11-24 21:11:40
++++ b/src/llama-graph.cpp	2026-11-24 21:11:40
+@@ -1848,6 +1848,127 @@
+     return ggml_add(ctx0, cur, vec);
+ }
+ 
++class llm_graph_input_neuron_moe : public llm_graph_input_i {
++public:
++    llm_graph_input_neuron_moe(int64_t n_embd, int64_t n_expert, int il, const llama_neuron_steer * steer)
++        : n_embd(n_embd), n_expert(n_expert), il(il), steer(steer) {}
++    ~llm_graph_input_neuron_moe() override = default;
++
++    void set_input(const llama_ubatch * ubatch) override {
++        GGML_UNUSED(ubatch);
++        if (table == nullptr) {
++            return;
++        }
++        const size_t n = (size_t) n_embd * (size_t) n_expert;
++        std::vector<float> zeros(n, 0.0f);
++        const float * src = zeros.data();
++        if (steer != nullptr) {
++            int32_t got = 0;
++            if (const float * v = steer->get_expert_table(il, &got)) {
++                if (got == (int32_t) n_expert) {
++                    src = v;
++                }
++            }
++        }
++        ggml_backend_tensor_set(table, src, 0, n * sizeof(float));
++    }
++
++    bool can_reuse(const llm_graph_params & params) override {
++        GGML_UNUSED(params);
++        return table != nullptr && table->ne[0] == n_embd && table->ne[1] == n_expert;
++    }
++
++    ggml_tensor * table = nullptr;
++    const int64_t n_embd;
++    const int64_t n_expert;
++    const int     il;
++    const llama_neuron_steer * steer;
++};
++
++class llm_graph_input_neuron_shared : public llm_graph_input_i {
++public:
++    llm_graph_input_neuron_shared(int64_t n_embd, int il, const llama_neuron_steer * steer)
++        : n_embd(n_embd), il(il), steer(steer) {}
++    ~llm_graph_input_neuron_shared() override = default;
++
++    void set_input(const llama_ubatch * ubatch) override {
++        GGML_UNUSED(ubatch);
++        if (vec == nullptr) {
++            return;
++        }
++        std::vector<float> zeros((size_t) n_embd, 0.0f);
++        const float * src = zeros.data();
++        if (steer != nullptr) {
++            if (const float * v = steer->get_shared(il)) {
++                src = v;
++            }
++        }
++        ggml_backend_tensor_set(vec, src, 0, (size_t) n_embd * sizeof(float));
++    }
++
++    bool can_reuse(const llm_graph_params & params) override {
++        GGML_UNUSED(params);
++        return vec != nullptr && vec->ne[0] == n_embd;
++    }
++
++    ggml_tensor * vec = nullptr;
++    const int64_t n_embd;
++    const int     il;
++    const llama_neuron_steer * steer;
++};
++
++ggml_tensor * llm_graph_context::build_neuron_moe_residual(
++         ggml_tensor * experts,
++         ggml_tensor * selected_experts,
++         ggml_tensor * weights,
++             int64_t   n_expert,
++                 int   il) const {
++    auto inp = std::make_unique<llm_graph_input_neuron_moe>(n_embd, n_expert, il, neuron_steer);
++    ggml_tensor * table = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, n_embd, n_expert);
++    ggml_set_input(table);
++    ggml_set_name(table, ("neuron_moe_" + std::to_string(il)).c_str());
++    inp->table = table;
++    cb(table, "neuron_moe", il);
++    res->add_input(std::move(inp));
++
++    const int64_t n_tokens = experts->ne[2];
++    ggml_tensor * tab = table;
++    if (n_tokens > 1) {
++        tab = ggml_reshape_3d(ctx0, table, n_embd, n_expert, 1);
++        tab = ggml_repeat_4d(ctx0, tab, n_embd, n_expert, n_tokens, 1);
++    } else {
++        tab = ggml_reshape_3d(ctx0, table, n_embd, n_expert, 1);
++    }
++    ggml_tensor * gathered = ggml_get_rows(ctx0, tab, selected_experts);
++    ggml_tensor * weighted = ggml_mul(ctx0, gathered, weights);
++    return ggml_add(ctx0, experts, weighted);
++}
++
++ggml_tensor * llm_graph_context::build_neuron_shared_residual(
++         ggml_tensor * cur,
++         ggml_tensor * gate,
++                 int   il) const {
++    auto inp = std::make_unique<llm_graph_input_neuron_shared>(n_embd, il, neuron_steer);
++    ggml_tensor * vec = ggml_new_tensor_1d(ctx0, GGML_TYPE_F32, n_embd);
++    ggml_set_input(vec);
++    ggml_set_name(vec, ("neuron_shexp_" + std::to_string(il)).c_str());
++    inp->vec = vec;
++    cb(vec, "neuron_shexp", il);
++    res->add_input(std::move(inp));
++
++    // Expand [n_embd] to [n_embd, n_tokens] so gate [1, n_tokens] can broadcast
++    // on prefill (n_tokens > 1). ggml_mul requires the second operand to repeat
++    // onto the first; a 1D residual cannot accept a multi-token gate.
++    ggml_tensor * add = ggml_reshape_2d(ctx0, vec, n_embd, 1);
++    if (cur != nullptr && cur->ne[1] > 1) {
++        add = ggml_repeat(ctx0, add, cur);
++    }
++    if (gate != nullptr) {
++        add = ggml_mul(ctx0, add, gate);
++    }
++    return ggml_add(ctx0, cur, add);
++}
++
+ ggml_tensor * llm_graph_context::build_hadamard_input(
+           ggml_tensor * w,
+           ggml_tensor * cur) const {
+@@ -2467,7 +2582,8 @@
+          ggml_tensor * down_exps_s,
+          ggml_tensor * selected_experts_in,
+          ggml_tensor * post_exp_norm,
+-               float   post_exp_norm_eps) const {
++               float   post_exp_norm_eps,
++                bool   apply_neuron_steer) const {
+     return build_moe_ffn(
+         cur,
+         gate_inp,  /* gate_inp_b  */ nullptr,
+@@ -2490,7 +2606,8 @@
+         down_exps_s,
+         selected_experts_in,
+         post_exp_norm,
+-        post_exp_norm_eps
++        post_exp_norm_eps,
++        apply_neuron_steer
+     );
+ }
+ 
+@@ -2520,7 +2637,8 @@
+          ggml_tensor * down_exps_s,
+          ggml_tensor * selected_experts_in,
+          ggml_tensor * post_exp_norm,
+-               float   post_exp_norm_eps) const {
++               float   post_exp_norm_eps,
++                bool   apply_neuron_steer) const {
+     const llm_arch arch = model.arch;
+     const int64_t n_embd   = cur->ne[0];
+     const int64_t n_tokens = cur->ne[1];
+@@ -2887,6 +3005,14 @@
+     if (!weight_before_ffn) {
+         experts = ggml_mul(ctx0, experts, weights);
+         cb(experts, "ffn_moe_weighted", il);
++    }
++
++    if (apply_neuron_steer && !weight_before_ffn &&
++            (arch == LLM_ARCH_LLAMA || arch == LLM_ARCH_QWEN2MOE ||
++             arch == LLM_ARCH_QWEN3MOE || arch == LLM_ARCH_QWEN35MOE ||
++             arch == LLM_ARCH_QWEN3NEXT)) {
++        experts = build_neuron_moe_residual(experts, selected_experts, weights, n_expert, il);
++        cb(experts, "ffn_moe_neuron", il);
+     }
+ 
+     ggml_build_forward_expand(gf, experts);
+diff --git a/src/llama-graph.h b/src/llama-graph.h
+--- a/src/llama-graph.h	2026-11-24 21:11:40
++++ b/src/llama-graph.h	2026-11-24 21:11:40
+@@ -1248,6 +1248,21 @@
+              ggml_tensor * cur,
+                      int   il) const;
+ 
++    // Routed MoE residual: gather expert table by selected_experts, multiply by
++    // weights, add onto experts. Always present when apply_neuron_steer is set.
++    ggml_tensor * build_neuron_moe_residual(
++             ggml_tensor * experts,
++             ggml_tensor * selected_experts,
++             ggml_tensor * weights,
++                 int64_t   n_expert,
++                     int   il) const;
++
++    // Shared-expert residual, multiplied by gate when gate is non-null.
++    ggml_tensor * build_neuron_shared_residual(
++             ggml_tensor * cur,
++             ggml_tensor * gate,
++                     int   il) const;
++
+     // apply the activation-side transform of a Hadamard-folded weight, if any
+     ggml_tensor * build_hadamard_input(
+               ggml_tensor * w,
+@@ -1343,7 +1358,8 @@
+              ggml_tensor * down_exps_s = nullptr,
+              ggml_tensor * selected_experts_in = nullptr,
+              ggml_tensor * post_exp_norm = nullptr,
+-                   float   post_exp_norm_eps = 1e-5f) const;
++                   float   post_exp_norm_eps = 1e-5f,
++                    bool   apply_neuron_steer = false) const;
+ 
+     ggml_tensor * build_moe_ffn(
+              ggml_tensor * cur,
+@@ -1371,7 +1387,8 @@
+              ggml_tensor * down_exps_s = nullptr,
+              ggml_tensor * selected_experts_in = nullptr,
+              ggml_tensor * post_exp_norm = nullptr,
+-                   float   post_exp_norm_eps = 1e-5f) const;
++                   float   post_exp_norm_eps = 1e-5f,
++                    bool   apply_neuron_steer = false) const;
+ 
+     //
+     // inputs
+diff --git a/src/llama-neuron-steer.h b/src/llama-neuron-steer.h
+--- a/src/llama-neuron-steer.h	2026-11-24 21:11:40
++++ b/src/llama-neuron-steer.h	2026-11-24 21:11:54
+@@ -3,16 +3,27 @@
+ #include <cstdint>
+ #include <vector>
+ 
+-// Host-side residual vectors for dense Llama neuron steer.
+-// layers[il] empty means zeros for that layer. Filled before each decode.
++// Host-side residual vectors for dense Llama / dense Qwen2 and MoE neuron steer.
++// Dense layers[il] empty means zeros for that layer.
++// MoE expert_tables[il] is n_embd * n_expert (column-major per expert); empty means zeros.
++// shared[il] is the shared-expert residual (n_embd); empty means zeros.
+ struct llama_neuron_steer {
+     int32_t n_embd = 0;
+     std::vector<std::vector<float>> layers;
++    std::vector<std::vector<float>> expert_tables;
++    std::vector<int32_t>            expert_counts;
++    std::vector<std::vector<float>> shared;
+ 
+     void clear() {
+         for (auto & l : layers) {
+             l.clear();
+         }
++        for (auto & l : expert_tables) {
++            l.clear();
++        }
++        for (auto & l : shared) {
++            l.clear();
++        }
+     }
+ 
+     void ensure(int32_t n_layer, int32_t n_embd_in) {
+@@ -20,6 +31,13 @@
+         if ((int32_t) layers.size() != n_layer) {
+             layers.assign((size_t) n_layer, {});
+         }
++        if ((int32_t) expert_tables.size() != n_layer) {
++            expert_tables.assign((size_t) n_layer, {});
++            expert_counts.assign((size_t) n_layer, 0);
++        }
++        if ((int32_t) shared.size() != n_layer) {
++            shared.assign((size_t) n_layer, {});
++        }
+     }
+ 
+     void set(int32_t il, const float * data, int32_t n) {
+@@ -29,10 +47,62 @@
+         layers[(size_t) il].assign(data, data + n);
+     }
+ 
++    void set_expert(int32_t il, int32_t expert, const float * data, int32_t n, int32_t n_expert) {
++        if (il < 0 || il >= (int32_t) expert_tables.size() || n != n_embd || data == nullptr || n_expert <= 0) {
++            return;
++        }
++        if (expert < 0 || expert >= n_expert) {
++            return;
++        }
++        auto & table = expert_tables[(size_t) il];
++        if ((int32_t) table.size() != n_embd * n_expert) {
++            table.assign((size_t) n_embd * (size_t) n_expert, 0.0f);
++            expert_counts[(size_t) il] = n_expert;
++        }
++        float * dst = table.data() + (size_t) expert * (size_t) n_embd;
++        for (int32_t i = 0; i < n; ++i) {
++            dst[i] += data[i];
++        }
++    }
++
++    void set_shared(int32_t il, const float * data, int32_t n) {
++        if (il < 0 || il >= (int32_t) shared.size() || n != n_embd || data == nullptr) {
++            return;
++        }
++        auto & row = shared[(size_t) il];
++        if (row.empty()) {
++            row.assign(data, data + n);
++            return;
++        }
++        for (int32_t i = 0; i < n; ++i) {
++            row[(size_t) i] += data[i];
++        }
++    }
++
+     const float * get(int32_t il) const {
+         if (il < 0 || il >= (int32_t) layers.size() || layers[(size_t) il].empty()) {
+             return nullptr;
+         }
+         return layers[(size_t) il].data();
++    }
++
++    const float * get_expert_table(int32_t il, int32_t * n_expert_out) const {
++        if (n_expert_out) {
++            *n_expert_out = 0;
++        }
++        if (il < 0 || il >= (int32_t) expert_tables.size() || expert_tables[(size_t) il].empty()) {
++            return nullptr;
++        }
++        if (n_expert_out) {
++            *n_expert_out = expert_counts[(size_t) il];
++        }
++        return expert_tables[(size_t) il].data();
++    }
++
++    const float * get_shared(int32_t il) const {
++        if (il < 0 || il >= (int32_t) shared.size() || shared[(size_t) il].empty()) {
++            return nullptr;
++        }
++        return shared[(size_t) il].data();
+     }
+ };
+diff --git a/src/models/llama.cpp b/src/models/llama.cpp
+--- a/src/models/llama.cpp	2026-11-24 21:11:40
++++ b/src/models/llama.cpp	2026-11-24 21:11:40
+@@ -205,7 +205,8 @@
+                     nullptr, nullptr,
+                     model.layers[il].ffn_up_exps_s,
+                     model.layers[il].ffn_gate_exps_s,
+-                    model.layers[il].ffn_down_exps_s);
++                    model.layers[il].ffn_down_exps_s,
++                    nullptr, nullptr, 1e-5f, true);
+             cb(cur, "ffn_moe_out", il);
+         }
+         cur = ggml_add(ctx0, cur, ffn_inp);
+diff --git a/src/models/qwen2moe.cpp b/src/models/qwen2moe.cpp
+--- a/src/models/qwen2moe.cpp	2026-11-24 21:11:40
++++ b/src/models/qwen2moe.cpp	2026-11-24 21:11:40
+@@ -130,7 +130,9 @@
+                     LLM_FFN_SILU, false,
+                     hparams.expert_weights_scale,
+                     LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX,
+-                    il);
++                    il,
++                    nullptr, nullptr, nullptr, nullptr, nullptr,
++                    nullptr, nullptr, 1e-5f, true);
+         cb(moe_out, "ffn_moe_out", il);
+ 
+         // FFN shared expert
+@@ -152,6 +154,7 @@
+ 
+             ggml_tensor * ffn_shexp_out = ggml_mul(ctx0, cur_ffn, cur_gate);
+             cb(ffn_shexp_out, "ffn_shexp_out", il);
++            ffn_shexp_out = build_neuron_shared_residual(ffn_shexp_out, cur_gate, il);
+ 
+             moe_out = ggml_add(ctx0, moe_out, ffn_shexp_out);
+             cb(moe_out, "ffn_out", il);
+diff --git a/src/models/qwen35moe.cpp b/src/models/qwen35moe.cpp
+--- a/src/models/qwen35moe.cpp	2026-11-24 21:11:40
++++ b/src/models/qwen35moe.cpp	2026-11-24 21:11:40
+@@ -482,7 +482,8 @@
+             nullptr, model.layers[il].ffn_gate_up_exps,
+             model.layers[il].ffn_up_exps_s,
+             model.layers[il].ffn_gate_exps_s,
+-            model.layers[il].ffn_down_exps_s);
++            model.layers[il].ffn_down_exps_s,
++            nullptr, nullptr, 1e-5f, true);
+     cb(moe_out, "ffn_moe_out", il);
+ 
+     // Add shared experts if present - following Qwen3Next reference implementation
+@@ -510,6 +511,7 @@
+         // Apply the gate to the shared expert output
+         ffn_shexp = ggml_mul(ctx0, ffn_shexp, shared_gate);
+         cb(ffn_shexp, "ffn_shexp_gated", il);
++        ffn_shexp = build_neuron_shared_residual(ffn_shexp, shared_gate, il);
+ 
+         cur = ggml_add(ctx0, moe_out, ffn_shexp);
+         cb(cur, "ffn_out", il);
+diff --git a/src/models/qwen3moe.cpp b/src/models/qwen3moe.cpp
+--- a/src/models/qwen3moe.cpp	2026-11-24 21:11:40
++++ b/src/models/qwen3moe.cpp	2026-11-24 21:11:40
+@@ -140,7 +140,8 @@
+                     nullptr, nullptr,
+                     model.layers[il].ffn_up_exps_s,
+                     model.layers[il].ffn_gate_exps_s,
+-                    model.layers[il].ffn_down_exps_s);
++                    model.layers[il].ffn_down_exps_s,
++                    nullptr, nullptr, 1e-5f, true);
+         cb(moe_out, "ffn_moe_out", il);
+         cur = moe_out;
+ 
+diff --git a/src/models/qwen3next.cpp b/src/models/qwen3next.cpp
+--- a/src/models/qwen3next.cpp	2026-11-24 21:11:40
++++ b/src/models/qwen3next.cpp	2026-11-24 21:11:40
+@@ -564,7 +564,8 @@
+                 nullptr, model.layers[il].ffn_gate_up_exps,
+                 model.layers[il].ffn_up_exps_s,
+                 model.layers[il].ffn_gate_exps_s,
+-                model.layers[il].ffn_down_exps_s);
++                model.layers[il].ffn_down_exps_s,
++                nullptr, nullptr, 1e-5f, true);
+         cb(moe_out, "ffn_moe_out", il);
+ 
+         // Add shared experts if present - following Qwen3Next reference implementation
+@@ -589,6 +590,7 @@
+ 
+             ffn_shexp = ggml_mul(ctx0, ffn_shexp, shared_gate);
+             cb(ffn_shexp, "ffn_shexp_gated", il);
++            ffn_shexp = build_neuron_shared_residual(ffn_shexp, shared_gate, il);
+ 
+             cur = ggml_add(ctx0, moe_out, ffn_shexp);
+             cb(cur, "ffn_out", il);
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+--- a/tools/server/server-context.cpp	2026-11-24 21:11:40
++++ b/tools/server/server-context.cpp	2026-11-24 21:11:40
+@@ -4678,7 +4678,7 @@
+                 slot_batched->lora[alora_disabled_id].scale = alora_scale;
+             }
+ 
+-            // Dense Llama residual steer: always clear then set so a steered
++            // Dense / MoE residual steer: always clear then set so a steered
+             // batch cannot leave its vector for the next unsteered batch.
+             llama_clear_neuron_residuals(ctx_tgt);
+             if (slot_batched->task) {
+@@ -4687,6 +4687,16 @@
+                         continue;
+                     }
+                     llama_set_neuron_residual(ctx_tgt, kv.first, kv.second.data(), (int32_t) kv.second.size());
++                }
++                for (const auto & layer_kv : slot_batched->task->params.neuron_expert_residuals) {
++                    for (const auto & exp_kv : layer_kv.second) {
++                        if (exp_kv.second.empty()) {
++                            continue;
++                        }
++                        llama_set_neuron_expert_residual(
++                            ctx_tgt, layer_kv.first, exp_kv.first,
++                            exp_kv.second.data(), (int32_t) exp_kv.second.size());
++                    }
+                 }
+             }
+ 
+diff --git a/tools/server/server-schema.cpp b/tools/server/server-schema.cpp
+--- a/tools/server/server-schema.cpp	2026-11-24 21:11:40
++++ b/tools/server/server-schema.cpp	2026-11-24 21:11:40
+@@ -557,7 +557,7 @@
+         f->eval(ctx, data);
+     }
+ 
+-    // Dense Llama residual steer (optional). Keys are layer indexes as strings.
++    // Dense residual steer (optional). Keys are layer indexes as strings.
+     if (data.contains("neuron_residuals") && data.at("neuron_residuals").is_object()) {
+         for (auto it = data.at("neuron_residuals").begin(); it != data.at("neuron_residuals").end(); ++it) {
+             int layer = -1;
+@@ -578,6 +578,41 @@
+             }
+             if (!vec.empty()) {
+                 params.neuron_residuals[layer] = std::move(vec);
++            }
++        }
++    }
++    // MoE residual steer: layer → expert → vector. Expert "-1" is shared.
++    if (data.contains("neuron_expert_residuals") && data.at("neuron_expert_residuals").is_object()) {
++        for (auto lit = data.at("neuron_expert_residuals").begin(); lit != data.at("neuron_expert_residuals").end(); ++lit) {
++            int layer = -1;
++            try {
++                layer = std::stoi(lit.key());
++            } catch (...) {
++                continue;
++            }
++            if (!lit.value().is_object()) {
++                continue;
++            }
++            for (auto eit = lit.value().begin(); eit != lit.value().end(); ++eit) {
++                int expert = 0;
++                try {
++                    expert = std::stoi(eit.key());
++                } catch (...) {
++                    continue;
++                }
++                if (!eit.value().is_array()) {
++                    continue;
++                }
++                std::vector<float> vec;
++                vec.reserve(eit.value().size());
++                for (const auto & v : eit.value()) {
++                    if (v.is_number()) {
++                        vec.push_back(v.get<float>());
++                    }
++                }
++                if (!vec.empty()) {
++                    params.neuron_expert_residuals[layer][expert] = std::move(vec);
++                }
+             }
+         }
+     }
+diff --git a/tools/server/server-task.h b/tools/server/server-task.h
+--- a/tools/server/server-task.h	2026-11-24 21:11:40
++++ b/tools/server/server-task.h	2026-11-24 21:11:40
+@@ -101,8 +101,10 @@
+ 
+     std::map<int, float> lora; // mapping adapter ID -> scale
+ 
+-    // Dense Llama residual steer: layer → n_embd vector. Empty = no push.
++    // Dense residual steer: layer → n_embd vector. Empty = no push.
+     std::map<int, std::vector<float>> neuron_residuals;
++    // MoE: layer → expert → n_embd. Expert -1 is the shared expert.
++    std::map<int, std::map<int, std::vector<float>>> neuron_expert_residuals;
+     uint64_t neuron_steer_hash = 0;
+ 
+     std::vector<std::string> antiprompt;

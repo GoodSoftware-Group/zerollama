@@ -1722,6 +1722,31 @@ func TestResponsesMiddleware_extraBodyCompression(t *testing.T) {
 	}
 }
 
+func TestChatWriter_LoadErrorIsNotEmptyStop(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	context, _ := gin.CreateTestContext(recorder)
+	writer := &ChatWriter{
+		stream:     true,
+		id:         "chatcmpl-hold",
+		BaseWriter: BaseWriter{ResponseWriter: context.Writer},
+	}
+	body := []byte(`{"error":"gpu lease unavailable (HOLD_GPU)","done":true,"done_reason":"error","status":503}`)
+	if _, err := writer.Write(body); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	raw := recorder.Body.String()
+	if strings.Contains(raw, `"finish_reason":"stop"`) {
+		t.Fatalf("load failure wrote a stop finish:\n%s", raw)
+	}
+	if !strings.Contains(raw, "HOLD_GPU") {
+		t.Fatalf("missing error frame:\n%s", raw)
+	}
+	if !strings.Contains(raw, "data: [DONE]") {
+		t.Fatalf("missing done:\n%s", raw)
+	}
+}
+
 func TestChatWriter_StatusKeepaliveEmitsSSEDataFrame(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()

@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 16:45:00 -0800
+Subject: [PATCH] hunyuan-moe: routed and shared neuron steer
+
+Add the routed residual after the router weight, and the shared residual
+on the ungated shared down before it joins that sum. The live map is
+this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3021,5 +3021,6 @@
+              arch == LLM_ARCH_LFM2 || arch == LLM_ARCH_LFM2MOE ||
+              arch == LLM_ARCH_NEMOTRON_H || arch == LLM_ARCH_NEMOTRON_H_MOE ||
+              arch == LLM_ARCH_GLM4_MOE || arch == LLM_ARCH_OLMOE ||
+-             arch == LLM_ARCH_PHIMOE || arch == LLM_ARCH_EXAONE_MOE)) {
++             arch == LLM_ARCH_PHIMOE || arch == LLM_ARCH_EXAONE_MOE ||
++             arch == LLM_ARCH_HUNYUAN_MOE)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/hunyuan-moe.cpp b/src/models/hunyuan-moe.cpp
+--- a/src/models/hunyuan-moe.cpp
++++ b/src/models/hunyuan-moe.cpp
+@@ -139,6 +139,7 @@
+                 NULL,
+                 LLM_FFN_SILU, LLM_FFN_PAR, il);
+         cb(cur_mlp, "ffn_mlp", il);
++        cur_mlp = build_neuron_shared_residual(cur_mlp, nullptr, il);
+ 
+         // MoE branch
+         ggml_tensor * cur_moe = build_moe_ffn(cur,
+@@ -152,5 +153,6 @@
+                 true, // norm_topk_prob
+                 hparams.expert_weights_scale,
+                 LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX,
+-                il);
++                il,
++                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+         cb(cur_moe, "ffn_moe_out", il);

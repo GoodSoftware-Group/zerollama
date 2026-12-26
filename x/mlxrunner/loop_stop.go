@@ -5,8 +5,11 @@ import (
 )
 
 // mlx-serve loop-stop: halt decode when a generated cycle repeats three
-// times. Prompt tokens are not in session.outputs. Finish as length (same
-// as NumPredict), not EOS. finish_details.type = repetition_loop.
+// times. Prompt tokens are not in session.outputs. The public done_reason
+// is stop, not length. Hermes treats length as a truncated reply and
+// immediately resubmits; on gemma4:26b-optiq that resubmit shared only the
+// 4-token system header and prefilled the whole session (51788 and 59222
+// tokens, 316s and 473s). finish_details.type stays repetition_loop.
 const (
 	// Short cycles (": 2,5") sit under mlx-serve's 8-token floor and never
 	// hit EOS on DSv4 Flash; six copies is enough to halt without treating
@@ -33,6 +36,10 @@ const (
 )
 
 const finishDetailsRepetitionLoop = "repetition_loop"
+
+// loopStopDoneReason is the public done_reason for a repetition loop.
+// 0 is stop. Length would make Hermes resubmit the session.
+func loopStopDoneReason() int { return 0 }
 
 const (
 	stopKindEOS          = "eos"

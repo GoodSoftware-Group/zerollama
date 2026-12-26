@@ -1,0 +1,16 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 14:50:00 -0800
+Subject: [PATCH] pangu-embedded: dense neuron steer
+
+Add the residual after the feed-forward on pangu-embedded.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/models/pangu-embed.cpp b/src/models/pangu-embed.cpp
+--- a/src/models/pangu-embed.cpp
++++ b/src/models/pangu-embed.cpp
+@@ -130,3 +130,4 @@
+                 LLM_FFN_SILU, LLM_FFN_PAR, il);
++        cur = build_neuron_residual(cur, il);
+ 
+         cur = ggml_add(ctx0, cur, ffn_inp);

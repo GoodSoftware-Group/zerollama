@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Thu, 26 Nov 2026 21:16:00 -0800
+Subject: [PATCH] mpt: dense FFN neuron steer
+
+Add the residual on the GELU down output before the residual add.
+Up and down biases and the optional activation scale stay inside the
+feed-forward. The live map is this llama.cpp graph.
+---
+diff --git a/src/models/mpt.cpp b/src/models/mpt.cpp
+--- a/src/models/mpt.cpp
++++ b/src/models/mpt.cpp
+@@ -143,6 +143,7 @@
+                 model.layers[il].ffn_down, model.layers[il].ffn_down_b, NULL,
+                 model.layers[il].ffn_act, LLM_FFN_GELU, LLM_FFN_SEQ, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         }
+ 
+         cur = ggml_add(ctx0, cur, ffn_inp);

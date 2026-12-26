@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/ollama/ollama/api"
@@ -124,17 +125,18 @@ func (c *Client) WaitUntilRunning(ctx context.Context) error {
 }
 
 type CompletionRequest struct {
-	Prompt         string          `json:"prompt"`
-	Tokens         []int32         `json:"tokens,omitempty"`
-	PromptCacheKey string          `json:"prompt_cache_key,omitempty"`
-	CacheReset     bool            `json:"cache_reset,omitempty"`
-	Options        api.Options     `json:"options"`
-	Logprobs       bool            `json:"logprobs,omitempty"`
-	TopLogprobs    int             `json:"top_logprobs,omitempty"`
-	Format         json.RawMessage `json:"format,omitempty"`
-	Grammar        string          `json:"grammar,omitempty"`
-	EnablePLD      *bool           `json:"enable_pld,omitempty"`
-	EnableMTP      *bool           `json:"enable_mtp,omitempty"`
+	Prompt          string          `json:"prompt"`
+	Tokens          []int32         `json:"tokens,omitempty"`
+	PromptCacheKey  string          `json:"prompt_cache_key,omitempty"`
+	CacheReset      bool            `json:"cache_reset,omitempty"`
+	PromptStableLen int             `json:"prompt_stable_len,omitempty"`
+	Options         api.Options     `json:"options"`
+	Logprobs        bool            `json:"logprobs,omitempty"`
+	TopLogprobs     int             `json:"top_logprobs,omitempty"`
+	Format          json.RawMessage `json:"format,omitempty"`
+	Grammar         string          `json:"grammar,omitempty"`
+	EnablePLD       *bool           `json:"enable_pld,omitempty"`
+	EnableMTP       *bool           `json:"enable_mtp,omitempty"`
 }
 
 type CompletionResponse struct {
@@ -162,7 +164,8 @@ type CompletionResponse struct {
 	Error *api.StatusError `json:"error,omitempty"`
 }
 
-// Close terminates the subprocess.
+// Close terminates the subprocess. Load abort uses this and does not wait
+// for a park: the process has not served a session yet.
 func (c *Client) Close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -170,7 +173,6 @@ func (c *Client) Close() error {
 	c.closed = true
 	if c.cmd != nil && c.cmd.Process != nil {
 		slog.Info("stopping mlx runner subprocess", "pid", c.cmd.Process.Pid)
-		// The runner has no signal handler, so SIGINT was already a kill.
 		// Wait until reaped before the scheduler starts the next load
 		// (upstream f09d55d0).
 		c.cmd.Process.Kill()
@@ -178,6 +180,54 @@ func (c *Client) Close() error {
 		c.cmd = nil
 	}
 	return nil
+}
+
+// CloseAfterJob asks the runner to finish the MLX job it is in — the park
+// write, when unload lost the HTTP wait — and exits. SIGKILL is the fallback
+// if that job never returns.
+func (c *Client) CloseAfterJob(grace time.Duration) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.closed = true
+	if c.cmd == nil || c.cmd.Process == nil {
+		return nil
+	}
+	slog.Info("stopping mlx runner after the current job", "pid", c.cmd.Process.Pid)
+	signalAndWait(c.cmd.Process, c.done, grace)
+	c.cmd = nil
+	return nil
+}
+
+// signalAndWait delivers SIGTERM and waits for the process to exit. The
+// runner catches SIGTERM and lets the current MLX job return first, so a
+// park that is still quantizing lands on disk. grace is how long that job
+// may run before SIGKILL.
+func signalAndWait(proc *os.Process, done <-chan struct{}, grace time.Duration) {
+	if proc == nil {
+		return
+	}
+	if grace <= 0 {
+		grace = KVParkWait
+	}
+	if err := proc.Signal(syscall.SIGTERM); err != nil {
+		_ = proc.Kill()
+		if done != nil {
+			<-done
+		}
+		return
+	}
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		slog.Warn("mlx runner did not exit after SIGTERM; killing", "pid", proc.Pid)
+		_ = proc.Kill()
+		if done != nil {
+			<-done
+		}
+	}
 }
 
 // requestGrammar returns the structural tag the runner decodes under: the
@@ -223,15 +273,16 @@ func jsonString(s string) string {
 // Completion implements llm.LlamaServer.
 func (c *Client) Completion(ctx context.Context, req llm.CompletionRequest, fn func(llm.CompletionResponse)) error {
 	creq := CompletionRequest{
-		Prompt:         req.Prompt,
-		PromptCacheKey: strings.TrimSpace(req.PromptCacheKey),
-		CacheReset:     req.CacheReset,
-		Logprobs:       req.Logprobs,
-		TopLogprobs:    req.TopLogprobs,
-		Format:         requestGrammar(req),
-		Grammar:        req.Grammar,
-		EnablePLD:      req.EnablePLD,
-		EnableMTP:      req.EnableMTP,
+		Prompt:          req.Prompt,
+		PromptCacheKey:  strings.TrimSpace(req.PromptCacheKey),
+		CacheReset:      req.CacheReset,
+		PromptStableLen: req.PromptStableLen,
+		Logprobs:        req.Logprobs,
+		TopLogprobs:     req.TopLogprobs,
+		Format:          requestGrammar(req),
+		Grammar:         req.Grammar,
+		EnablePLD:       req.EnablePLD,
+		EnableMTP:       req.EnableMTP,
 	}
 	if req.Options != nil {
 		creq.Options = *req.Options
@@ -267,11 +318,12 @@ func (c *Client) Completion(ctx context.Context, req llm.CompletionRequest, fn f
 	}
 
 	decoder := json.NewDecoder(resp.Body)
+	sawDone := false
 	for {
 		var raw CompletionResponse
 		if err := decoder.Decode(&raw); err != nil {
 			if errors.Is(err, io.EOF) {
-				return nil
+				return completionEndedErr(sawDone, ctx)
 			}
 			return wrapRunnerErr(ctx, err, c.status)
 		}
@@ -307,9 +359,24 @@ func (c *Client) Completion(ctx context.Context, req llm.CompletionRequest, fn f
 
 		fn(cresp)
 		if cresp.Done {
+			sawDone = true
 			return nil
 		}
 	}
+}
+
+// completionEndedErr is the result of a completion stream that closed.
+// A done chunk is success. Closing without one used to return nil, and the
+// chat handler then had nothing to send: Hermes recorded an empty reply
+// instead of retrying the prefix this prefill had already computed.
+func completionEndedErr(sawDone bool, ctx context.Context) error {
+	if sawDone {
+		return nil
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return errors.New("mlx completion ended before done")
 }
 
 func wrapRunnerErr(ctx context.Context, err error, status *llm.StatusWriter) error {
@@ -338,15 +405,94 @@ func (c *Client) ContextLength() int {
 }
 
 func (c *Client) reportedContextLength(modelContextLength int) int {
-	if c.softContextLength > 0 && (modelContextLength == 0 || c.softContextLength < modelContextLength) {
-		return c.softContextLength
+	c.mu.Lock()
+	soft := c.softContextLength
+	c.mu.Unlock()
+	if soft > 0 && (modelContextLength == 0 || soft < modelContextLength) {
+		return soft
 	}
 	return modelContextLength
 }
 
-// Detokenize implements llm.LlamaServer.
+// GrowNumCtx raises the scheduler's soft context cap in place.
+// MLX KV grows with the prompt up to the model max; num_ctx is not a
+// preallocated buffer, so a larger request must not kill the process.
+func (c *Client) GrowNumCtx(_ context.Context, n int) error {
+	if c == nil || n <= 0 {
+		return fmt.Errorf("GrowNumCtx: n_ctx must be > 0")
+	}
+	c.mu.Lock()
+	if n > c.softContextLength {
+		c.softContextLength = n
+	}
+	c.mu.Unlock()
+	for {
+		cur := c.contextLength.Load()
+		if int64(n) <= cur {
+			return nil
+		}
+		if c.contextLength.CompareAndSwap(cur, int64(n)) {
+			return nil
+		}
+	}
+}
+
+// ParkKV asks the runner to write the live session KV before this process is
+// killed. A dead runner or a disabled park is not an error: unload still proceeds.
+func (c *Client) ParkKV(ctx context.Context) error {
+	if c == nil || c.port == 0 || !mlxKVParkEnabled() {
+		return nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("http://127.0.0.1:%d/v1/cache/park", c.port), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("mlx kv park: %s", strings.TrimSpace(string(body)))
+	}
+	var result kvParkResult
+	if err := json.Unmarshal(body, &result); err == nil && !result.Parked && result.Reason != "" && result.Reason != "disabled" && result.Reason != "no session" && result.Reason != "already parked" {
+		slog.Info("mlx kv park skipped", "reason", result.Reason, "port", c.port)
+	}
+	return nil
+}
+
+// Detokenize implements llm.LlamaServer. The prompt chain uses it to name
+// the token prefix the next splice replays. An error there leaves the park
+// at the previous boundary, and the retry prefills the rest of the session.
 func (c *Client) Detokenize(ctx context.Context, tokens []int) (string, error) {
-	return "", errors.New("not supported")
+	if c == nil || c.client == nil {
+		return "", errors.New("not supported")
+	}
+	body, err := json.Marshal(tokens)
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://127.0.0.1:%d/v1/detokenize", c.port), bytes.NewReader(body))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(resp.Body)
+		return "", fmt.Errorf("mlx detokenize: %s", strings.TrimSpace(string(msg)))
+	}
+	var text string
+	if err := json.NewDecoder(resp.Body).Decode(&text); err != nil {
+		return "", err
+	}
+	return text, nil
 }
 
 // Embedding implements llm.LlamaServer.
@@ -595,6 +741,21 @@ func (c *Client) Load(ctx context.Context, systemInfo ml.SystemInfo, gpus []ml.D
 // ModelPath implements llm.LlamaServer.
 func (c *Client) ModelPath() string {
 	return c.modelName
+}
+
+// Exited reports that the runner subprocess has already been reaped.
+// The scheduler must not hand this client to a request: tokenize dials
+// the closed port and the chat returns 500 before it can resume a park.
+func (c *Client) Exited() bool {
+	if c == nil || c.done == nil {
+		return false
+	}
+	select {
+	case <-c.done:
+		return true
+	default:
+		return false
+	}
 }
 
 // Pid implements llm.LlamaServer.

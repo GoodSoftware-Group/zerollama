@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 17:15:00 -0800
+Subject: [PATCH] dots1: lead, routed, and fused shared neuron steer
+
+Add the residual on a lead SwiGLU down before the residual add, the
+routed residual after the router weight, and the shared residual on the
+fused shared down. The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3024,4 +3024,4 @@
+              arch == LLM_ARCH_HUNYUAN_MOE || arch == LLM_ARCH_BAILINGMOE ||
+              arch == LLM_ARCH_JAMBA || arch == LLM_ARCH_ARCTIC ||
+-             arch == LLM_ARCH_DEEPSEEK)) {
++             arch == LLM_ARCH_DEEPSEEK || arch == LLM_ARCH_DOTS1)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/dots1.cpp b/src/models/dots1.cpp
+--- a/src/models/dots1.cpp
++++ b/src/models/dots1.cpp
+@@ -139,5 +139,6 @@
+                     model.layers[il].ffn_down, NULL, NULL,
+                     NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         } else {
+             ggml_tensor * moe_out = build_moe_ffn(cur,
+@@ -150,5 +151,6 @@
+                 LLM_FFN_SILU, hparams.expert_weights_norm,
+                 hparams.expert_weights_scale,
+                 (llama_expert_gating_func_type) hparams.expert_gating_func,
+-                il);
++                il,
++                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+             cb(moe_out, "ffn_moe_out", il);
+@@ -162,5 +164,6 @@
+                         model.layers[il].ffn_down_shexp, NULL, NULL,
+                         NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
+                 cb(ffn_shexp, "ffn_shexp", il);
++                ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+ 
+                 cur = ggml_add(ctx0, moe_out, ffn_shexp);

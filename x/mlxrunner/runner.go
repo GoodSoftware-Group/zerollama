@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -78,9 +79,62 @@ type Runner struct {
 	// spec is the speculative-decoding subsystem (MTP and/or PLD).
 	spec      *speculation
 	modelName string
+	// A park install that fails twice for the same file is not dequantized
+	// again. One failure is retried: the next turn is often the client
+	// reconnect, and skipping the file makes that turn prefill from token 0.
+	// A newer checkpoint (different offset or time) is always tried.
+	parkFailOffset  int
+	parkFailCreated time.Time
+	parkFailCount   int
+	// genStubTails is the tokenized generation prompt, longest text first.
+	// Nil means not computed. An empty slice means the tokenizer had none.
+	genStubTails [][]int32
 	// grammarEngine is the structured-output subsystem; nil when the grammar
 	// library is unavailable (plain inference still works).
 	grammarEngine *grammarEngine
+
+	activeMu     sync.Mutex
+	activeCancel *activeCancel
+}
+
+// activeCancel is one in-flight completion. Unload cancels it so the
+// pipeline can park the prefix it already computed before the process
+// is killed. The pointer identity is what untrack compares; function
+// values cannot be compared.
+type activeCancel struct {
+	cancel context.CancelFunc
+}
+
+func (r *Runner) trackActive(slot *activeCancel) {
+	if r == nil || slot == nil {
+		return
+	}
+	r.activeMu.Lock()
+	r.activeCancel = slot
+	r.activeMu.Unlock()
+}
+
+func (r *Runner) untrackActive(slot *activeCancel) {
+	if r == nil || slot == nil {
+		return
+	}
+	r.activeMu.Lock()
+	if r.activeCancel == slot {
+		r.activeCancel = nil
+	}
+	r.activeMu.Unlock()
+}
+
+func (r *Runner) cancelActive() {
+	if r == nil {
+		return
+	}
+	r.activeMu.Lock()
+	slot := r.activeCancel
+	r.activeMu.Unlock()
+	if slot != nil && slot.cancel != nil {
+		slot.cancel()
+	}
 }
 
 func (r *Runner) Load(modelName string) error {
@@ -236,6 +290,10 @@ func (r *Runner) Load(modelName string) error {
 		return err
 	}
 
+	r.cache.reinstallPark = r.reinstallKVPark
+	if err := r.restoreKVPark(); err != nil {
+		slog.Warn("mlx kv park restore failed", "model", modelName, "error", err)
+	}
 	return nil
 }
 
@@ -448,6 +506,11 @@ func (r *Runner) Run(host, port string, mux http.Handler) error {
 }
 
 func (r *Runner) runRequest(request Request) error {
+	// Same reason as TextGenerationPipeline: a queued retry whose client is
+	// already gone must not take the MLX thread and rebuild the cache.
+	if request.Ctx != nil && request.Ctx.Err() != nil {
+		return request.Ctx.Err()
+	}
 	if r.mlxThread == nil {
 		return request.Pipeline(request.Ctx, request)
 	}

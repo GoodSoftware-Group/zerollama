@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 12:40:00 -0800
+Subject: [PATCH] zaya1: routed neuron steer
+
+Add the residual after the softmax router weight on the routed down.
+The steer table uses the down's expert count, not the skip class.
+The skip gate and the residual scale stay after that column.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3160,3 +3160,4 @@
+              arch == LLM_ARCH_GROVEMOE ||
+-             arch == LLM_ARCH_INKLING2)) {
++             arch == LLM_ARCH_INKLING2 ||
++             arch == LLM_ARCH_ZAYA1)) {
+         ggml_tensor * steer_weights = weights;
+@@ -3172,2 +3172,7 @@
+-        experts = build_neuron_moe_residual(experts, selected_experts, steer_weights, n_expert, il);
++        // zaya1's router counts one skip class past the down. The host table matches that down.
++        int64_t n_steer_expert = n_expert;
++        if (arch == LLM_ARCH_ZAYA1 && down_exps) {
++            n_steer_expert = down_exps->ne[2];
++        }
++        experts = build_neuron_moe_residual(experts, selected_experts, steer_weights, n_steer_expert, il);
+         cb(experts, "ffn_moe_neuron", il);
+diff --git a/src/models/zaya1.cpp b/src/models/zaya1.cpp
+--- a/src/models/zaya1.cpp
++++ b/src/models/zaya1.cpp
+@@ -281,4 +281,5 @@
+             nullptr,
+             nullptr,
+-            expert);
++            expert,
++            nullptr, 1e-5f, true);
+ 

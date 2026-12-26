@@ -1,0 +1,17 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 13:30:00 -0800
+Subject: [PATCH] paddleocr: dense neuron steer
+
+Add the residual after the SwiGLU down on paddleocr.
+M-RoPE and the vision projector stay unhooked.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/models/paddleocr.cpp b/src/models/paddleocr.cpp
+--- a/src/models/paddleocr.cpp
++++ b/src/models/paddleocr.cpp
+@@ -71,3 +71,4 @@
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         }
+         cur = ggml_add(ctx0, cur, ffn_inp);

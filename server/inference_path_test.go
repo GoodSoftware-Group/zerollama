@@ -43,11 +43,17 @@ func TestGateSessionKeyUnkeyedGGUFStaysEmpty(t *testing.T) {
 	}
 }
 
-func TestGateSessionKeyRewritesMLXBackground(t *testing.T) {
+func TestGateSessionKeyUnkeyedMLXStaysEmpty(t *testing.T) {
 	mlx := &Model{Config: model.ConfigV2{ModelFormat: "safetensors"}}
-	got := gateSessionKey(mlx, "digest:mlx", "", mlxClassBackground, mlxQoS{})
-	if got == "" || got == "ruby-trivia:bg:audit" {
-		t.Fatalf("expected mlx branch key, got %q", got)
+	modelKey := "digest:mlx"
+	got := gateSessionKey(mlx, modelKey, "", mlxClassBackground, mlxQoS{})
+	if got != "" {
+		t.Fatalf("unkeyed mlx must not share the Hermes branch, got %q", got)
+	}
+	const hermesKey = "hermes:20260922_223259_a963cf0f"
+	hermes := gateSessionKey(mlx, modelKey, hermesKey, mlxClassBackground, mlxQoS{})
+	if hermes != hermesKey {
+		t.Fatalf("kept session key = %q", hermes)
 	}
 }
 

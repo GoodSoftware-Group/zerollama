@@ -1,0 +1,16 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 15:00:00 -0800
+Subject: [PATCH] llama-embed: routed neuron steer
+
+Opt llama-embed into the routed residual on the shared llama graph.
+The dense down was already hooked.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3017,2 +3017,2 @@
+-            (arch == LLM_ARCH_LLAMA || arch == LLM_ARCH_QWEN2MOE ||
++            (arch == LLM_ARCH_LLAMA || arch == LLM_ARCH_LLAMA_EMBED || arch == LLM_ARCH_QWEN2MOE ||
+              arch == LLM_ARCH_QWEN3MOE || arch == LLM_ARCH_QWEN35MOE ||

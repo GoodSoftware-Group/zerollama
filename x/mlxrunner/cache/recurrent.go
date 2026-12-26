@@ -284,3 +284,28 @@ func (c *RecurrentCache) Free() {
 }
 
 func (c *RecurrentCache) Offset() int { return c.offset }
+
+// ExportPark copies the live conv and delta state. Snapshot arrays hanging
+// off State are not part of the resume point.
+func (c *RecurrentCache) ExportPark() (conv, delta *mlx.Array, offset int, ok bool) {
+	if c == nil || c.offset <= 0 || c.convState == nil || c.deltaState == nil {
+		return nil, nil, 0, false
+	}
+	return mlx.Contiguous(c.convState, false), mlx.Contiguous(c.deltaState, false), c.offset, true
+}
+
+// InstallPark loads state saved by ExportPark into an empty recurrent cache.
+func (c *RecurrentCache) InstallPark(conv, delta *mlx.Array, offset int) bool {
+	if c == nil || conv == nil || delta == nil || offset <= 0 {
+		return false
+	}
+	c.convState = c.setState(c.convState, conv)
+	c.deltaState = c.setState(c.deltaState, delta)
+	c.needsCompact = false
+	c.offset = offset
+	if c.convState == nil || c.deltaState == nil {
+		return false
+	}
+	mlx.Eval(c.convState, c.deltaState)
+	return c.offset == offset
+}

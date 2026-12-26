@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 12:51:00 -0800
+Subject: [PATCH] gpt2: dense FFN neuron steer
+
+Add the residual on the GELU down output before the residual add.
+Up and down biases stay inside the feed-forward. LayerNorm ffn_norm
+runs before it. The live map is this llama.cpp graph.
+---
+diff --git a/src/models/gpt2.cpp b/src/models/gpt2.cpp
+--- a/src/models/gpt2.cpp
++++ b/src/models/gpt2.cpp
+@@ -121,6 +121,7 @@
+                     NULL,
+                     LLM_FFN_GELU, LLM_FFN_SEQ, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         }
+ 
+         cur = ggml_add(ctx0, cur, ffn_inp);

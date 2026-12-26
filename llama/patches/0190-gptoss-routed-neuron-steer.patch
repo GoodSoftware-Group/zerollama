@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Tue, 24 Nov 2026 22:00:00 -0800
+Subject: [PATCH] gpt-oss: opt OPENAI_MOE into routed residual neuron steer
+
+Same stimulus as 0189: routing_weight * raw * W_down_e[:, n] after the
+expert weight mul. Trunk openai-moe build_moe_ffn opts in. Depends on
+0189 MoE residual helpers.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3016,7 +3016,7 @@
+     if (apply_neuron_steer && !weight_before_ffn &&
+             (arch == LLM_ARCH_LLAMA || arch == LLM_ARCH_QWEN2MOE ||
+              arch == LLM_ARCH_QWEN3MOE || arch == LLM_ARCH_QWEN35MOE ||
+-             arch == LLM_ARCH_QWEN3NEXT)) {
++             arch == LLM_ARCH_QWEN3NEXT || arch == LLM_ARCH_OPENAI_MOE)) {
+         experts = build_neuron_moe_residual(experts, selected_experts, weights, n_expert, il);
+         cb(experts, "ffn_moe_neuron", il);
+     }
+diff --git a/src/models/openai-moe.cpp b/src/models/openai-moe.cpp
+--- a/src/models/openai-moe.cpp
++++ b/src/models/openai-moe.cpp
+@@ -127,7 +127,9 @@
+                 LLM_FFN_SWIGLU_OAI_MOE, false,
+                 hparams.expert_weights_scale,
+                 LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX_WEIGHT,
+-                il);
++                il,
++                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
++                nullptr, 1e-5f, true);
+         cb(cur, "ffn_moe_out", il);
+ 
+         cur = ggml_add(ctx0, cur, ffn_inp);

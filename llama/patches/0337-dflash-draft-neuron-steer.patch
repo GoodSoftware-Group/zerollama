@@ -1,0 +1,17 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 16:10:00 -0800
+Subject: [PATCH] dflash-draft: dense neuron steer
+
+Add the residual after the feed-forward on dflash-draft.
+The target-feature projection stays unhooked.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/models/dflash-draft.cpp b/src/models/dflash-draft.cpp
+--- a/src/models/dflash-draft.cpp
++++ b/src/models/dflash-draft.cpp
+@@ -299,3 +299,4 @@
+         cb(cur, "ffn_out", il);
++        cur = build_neuron_residual(cur, il);
+ 
+         cur = ggml_add(ctx0, cur, ffn_residual);

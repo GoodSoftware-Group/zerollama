@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 01:08:00 -0800
+Subject: [PATCH] ricursive: dense neuron steer
+
+Add the residual after the down and before the required sandwich
+post-norm. The SwiGLU clamp stays the activation. The live map is this
+llama.cpp graph.
+---
+diff --git a/src/models/ricursive.cpp b/src/models/ricursive.cpp
+--- a/src/models/ricursive.cpp
++++ b/src/models/ricursive.cpp
+@@ -207,6 +207,7 @@
+             cb(cur, "ffn_swiglu", il);
+             cur = build_lora_mm(layer.ffn_down, cur, layer.ffn_down_s);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         }
+ 
+         cur = build_norm(cur, layer.ffn_post_norm, NULL, LLM_NORM_RMS, il);

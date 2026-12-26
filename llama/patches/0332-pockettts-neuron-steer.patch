@@ -1,0 +1,17 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 15:20:00 -0800
+Subject: [PATCH] pockettts: dense neuron steer
+
+Add the residual after the feed-forward on pockettts.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/models/pockettts.cpp b/src/models/pockettts.cpp
+--- a/src/models/pockettts.cpp
++++ b/src/models/pockettts.cpp
+@@ -111,4 +111,5 @@
+             cb(cur, "ffn_out", il);
+         }
++        cur = build_neuron_residual(cur, il);
+ 
+         cur = ggml_add(ctx0, cur, ffn_inp);

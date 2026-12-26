@@ -18,8 +18,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-
-	"github.com/ollama/ollama/api"
 )
 
 const defaultStreamKeepaliveInterval = 5 * time.Second
@@ -76,6 +74,12 @@ func beginChatStream(c *gin.Context, ch chan any, model string) *chatStreamSessi
 }
 
 func runChatStreamKeepalive(ctx context.Context, ch chan<- any, model string, interval time.Duration) {
+	// The first byte has to go out now. A ticker that waits the full
+	// interval leaves the socket silent, and Hermes treats that silence
+	// as a dead request.
+	if !deliverStreamChunk(ctx, ch, chatStatusChunk(model, "keepalive", "processing", 0, 0)) {
+		return
+	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -83,11 +87,51 @@ func runChatStreamKeepalive(ctx context.Context, ch chan<- any, model string, in
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if ctx.Err() != nil {
+			if !deliverStreamChunk(ctx, ch, chatStatusChunk(model, "keepalive", "processing", 0, 0)) {
 				return
 			}
-			writeChatStatus(ch, model, "keepalive", "processing", 0, 0)
 		}
+	}
+}
+
+// deliverStreamChunk sends v unless the client is already gone. A blocking
+// send after the reader has exited never returns, StopKeepalive waits on
+// that goroutine, and the terminal error chunk is never written.
+func deliverStreamChunk(ctx context.Context, ch chan<- any, v any) bool {
+	if ch == nil {
+		return false
+	}
+	if ctx == nil {
+		ch <- v
+		return true
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case ch <- v:
+		return true
+	}
+}
+
+// deliverTerminalChunk sends the final error chunk. Once the client is gone
+// it does not block: a full keepalive buffer has no reader, and close(ch)
+// has to run so the handler can finish.
+func deliverTerminalChunk(ctx context.Context, ch chan<- any, v any) {
+	if ch == nil {
+		return
+	}
+	if ctx == nil {
+		ch <- v
+		return
+	}
+	select {
+	case ch <- v:
+		return
+	case <-ctx.Done():
+	}
+	select {
+	case ch <- v:
+	default:
 	}
 }
 
@@ -103,41 +147,38 @@ func (s *chatStreamSession) Wait() {
 	s.wg.Wait()
 }
 
-func emitSyntheticChatFinish(ch chan<- any, model string) {
-	if ch == nil {
-		return
+// missingDoneStreamError is the terminal chunk when a stream ends without a
+// completion done line. A stop finish with an empty assistant body is what
+// Hermes records as a successful reply that said nothing.
+func missingDoneStreamError(clientErr error) (string, int) {
+	if isContextCanceled(clientErr) {
+		return "client disconnected", 499
 	}
-	ch <- api.ChatResponse{
-		Model:      model,
-		CreatedAt:  time.Now().UTC(),
-		Message:    api.Message{Role: "assistant"},
-		Done:       true,
-		DoneReason: "stop",
-	}
+	return "model produced no completion", http.StatusInternalServerError
 }
 
-func emitSyntheticGenerateFinish(ch chan<- any, model string) {
-	if ch == nil {
-		return
-	}
-	ch <- api.GenerateResponse{
-		Model:      model,
-		CreatedAt:  time.Now().UTC(),
-		Done:       true,
-		DoneReason: "stop",
-	}
+// streamErrorBody is the only terminal chunk for a failed stream.
+// done_reason is "error", never "stop", so a client that only watches the
+// finish reason does not record an empty assistant message.
+func streamErrorBody(errMsg string, status int, extra inferenceErrorExtra) gin.H {
+	body := inferenceErrorMap(errMsg, status, extra)
+	body["done"] = true
+	body["done_reason"] = "error"
+	return body
 }
 
 func enqueueChatStreamError(ch chan<- any, model string, sentDone *bool, errMsg string, status int) {
-	enqueueChatStreamErrorExtra(ch, model, sentDone, errMsg, status, inferenceErrorExtra{})
+	enqueueChatStreamErrorExtra(nil, ch, model, sentDone, errMsg, status, inferenceErrorExtra{})
 }
 
-func enqueueChatStreamErrorExtra(ch chan<- any, model string, sentDone *bool, errMsg string, status int, extra inferenceErrorExtra) {
+func enqueueChatStreamErrorExtra(ctx context.Context, ch chan<- any, model string, sentDone *bool, errMsg string, status int, extra inferenceErrorExtra) {
 	if ch == nil {
 		return
 	}
 	if sentDone != nil && !*sentDone {
-		emitSyntheticChatFinish(ch, model)
+		// Do not emit a stop finish. OpenAI middleware turns that chunk into
+		// finish_reason=stop plus [DONE], and Hermes treats the empty body as
+		// a successful reply before it reads the error line.
 		*sentDone = true
 	}
 	if extra.Cause == "" && isHostUnstableError(errMsg) {
@@ -150,19 +191,18 @@ func enqueueChatStreamErrorExtra(ch chan<- any, model string, sentDone *bool, er
 	} else {
 		metricsIncRequestResult("error")
 	}
-	ch <- gin.H(inferenceErrorMap(errMsg, status, extra))
+	deliverTerminalChunk(ctx, ch, streamErrorBody(errMsg, status, extra))
 }
 
 func enqueueGenerateStreamError(ch chan<- any, model string, sentDone *bool, errMsg string, status int) {
-	enqueueGenerateStreamErrorExtra(ch, model, sentDone, errMsg, status, inferenceErrorExtra{})
+	enqueueGenerateStreamErrorExtra(nil, ch, model, sentDone, errMsg, status, inferenceErrorExtra{})
 }
 
-func enqueueGenerateStreamErrorExtra(ch chan<- any, model string, sentDone *bool, errMsg string, status int, extra inferenceErrorExtra) {
+func enqueueGenerateStreamErrorExtra(ctx context.Context, ch chan<- any, model string, sentDone *bool, errMsg string, status int, extra inferenceErrorExtra) {
 	if ch == nil {
 		return
 	}
 	if sentDone != nil && !*sentDone {
-		emitSyntheticGenerateFinish(ch, model)
 		*sentDone = true
 	}
 	if extra.Cause == "" && isHostUnstableError(errMsg) {
@@ -175,33 +215,57 @@ func enqueueGenerateStreamErrorExtra(ch chan<- any, model string, sentDone *bool
 	} else {
 		metricsIncRequestResult("error")
 	}
-	ch <- gin.H(inferenceErrorMap(errMsg, status, extra))
+	deliverTerminalChunk(ctx, ch, streamErrorBody(errMsg, status, extra))
+}
+
+func requestContext(c *gin.Context) context.Context {
+	if c == nil || c.Request == nil {
+		return nil
+	}
+	return c.Request.Context()
+}
+
+// finishChatWithError is the terminal chunk for a chat turn that produced no
+// completion. The access log records done_reason=error so a HOLD_GPU wait is
+// not later read as a successful empty stop.
+func finishChatWithError(c *gin.Context, ch chan<- any, model string, sentDone *bool, errMsg string, status int, extra inferenceErrorExtra) {
+	if c != nil && (sentDone == nil || !*sentDone) {
+		recordInferenceCompletion(c, "error", 0, 0, 0)
+	}
+	enqueueChatStreamErrorExtra(requestContext(c), ch, model, sentDone, errMsg, status, extra)
+}
+
+func finishGenerateWithError(c *gin.Context, ch chan<- any, model string, sentDone *bool, errMsg string, status int, extra inferenceErrorExtra) {
+	if c != nil && (sentDone == nil || !*sentDone) {
+		recordInferenceCompletion(c, "error", 0, 0, 0)
+	}
+	enqueueGenerateStreamErrorExtra(requestContext(c), ch, model, sentDone, errMsg, status, extra)
 }
 
 func abortChatStream(sess *chatStreamSession, ch chan any, model, errMsg string) {
-	abortChatStreamExtra(sess, ch, model, errMsg, inferenceErrorExtra{})
+	abortChatStreamExtra(nil, sess, ch, model, errMsg, 0, inferenceErrorExtra{})
 }
 
-func abortChatStreamExtra(sess *chatStreamSession, ch chan any, model, errMsg string, extra inferenceErrorExtra) {
+func abortChatStreamExtra(ctx context.Context, sess *chatStreamSession, ch chan any, model, errMsg string, status int, extra inferenceErrorExtra) {
 	if sess == nil {
 		return
 	}
 	sess.StopKeepalive()
 	if ch != nil && errMsg != "" {
-		// WHY skip empty Done for cancel/timeout during load: OpenAI middleware already
-		// flushed keepalive SSE (HTTP 200). A synthetic empty finish+[DONE] looks like
-		// success ("") to Odysseus; send the error object only.
-		if !isBenignStreamAbort(errMsg) {
-			emitSyntheticChatFinish(ch, model)
-		}
+		// Keepalives already committed HTTP 200. An empty done_reason=stop
+		// chunk becomes finish_reason=stop + [DONE] on /v1, which Hermes
+		// records as "no reply" and never reads the following error line.
 		if extra.Cause == "" && isHostUnstableError(errMsg) {
 			extra.Cause = causeHostUnstable
 			metricsIncRunnerCrash()
 			metricsIncRequestResult("host_unstable")
-		} else if extra.Cause == "" {
+		} else if extra.Cause == "" && !isBenignStreamAbort(errMsg) {
 			metricsIncRequestResult("error")
 		}
-		ch <- gin.H(inferenceErrorMap(errMsg, 0, extra))
+		if status == http.StatusServiceUnavailable && extra.RetryAfter == 0 {
+			extra.RetryAfter = defaultBusyRetryAfterSec
+		}
+		deliverTerminalChunk(ctx, ch, streamErrorBody(errMsg, status, extra))
 	}
 	close(ch)
 	sess.Wait()
@@ -221,7 +285,8 @@ func abortStreamingJSON(c *gin.Context, sess *chatStreamSession, ch chan any, mo
 
 func abortStreamingJSONExtra(c *gin.Context, sess *chatStreamSession, ch chan any, model string, status int, errMsg string, extra inferenceErrorExtra) {
 	if sess != nil && ch != nil {
-		abortChatStreamExtra(sess, ch, model, errMsg, extra)
+		recordInferenceCompletion(c, "error", 0, 0, 0)
+		abortChatStreamExtra(requestContext(c), sess, ch, model, errMsg, status, extra)
 		return
 	}
 	if extra.Cause == "" && isHostUnstableError(errMsg) {

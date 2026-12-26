@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Thu, 26 Nov 2026 16:11:00 -0800
+Subject: [PATCH] qwen2vl, qwen3vl, qwen3vlmoe: text FFN neuron steer
+
+Dense qwen2vl and qwen3vl add build_neuron_residual on the SwiGLU down
+output before the residual add (before the qwen3vl deepstack add).
+qwen3vlmoe opts into the existing routed residual (routing weight times
+column) and passes apply_neuron_steer. Vision towers are not addresses.
+Live qwen25vl / qwen3vl / qwen3vlmoe maps use the Go engine.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3116,9 +3116,9 @@
+     if (apply_neuron_steer && !weight_before_ffn &&
+             (arch == LLM_ARCH_LLAMA || arch == LLM_ARCH_QWEN2MOE ||
+              arch == LLM_ARCH_QWEN3MOE || arch == LLM_ARCH_QWEN35MOE ||
+              arch == LLM_ARCH_QWEN3NEXT || arch == LLM_ARCH_OPENAI_MOE ||
+              arch == LLM_ARCH_GEMMA4 ||
+-             arch == LLM_ARCH_DEEPSEEK2)) {
++             arch == LLM_ARCH_DEEPSEEK2 || arch == LLM_ARCH_QWEN3VLMOE)) {
+         ggml_tensor * steer_weights = weights;
+         // Gemma 4 applies ffn_down_exps.scale inside build_lora_mm_id before
+         // experts *= weights. The residual must use scale_e * w_e.
+diff --git a/src/models/qwen2vl.cpp b/src/models/qwen2vl.cpp
+--- a/src/models/qwen2vl.cpp
++++ b/src/models/qwen2vl.cpp
+@@ -104,4 +104,6 @@
+                 LLM_FFN_SILU, LLM_FFN_PAR, il);
+         cb(cur, "ffn_out", il);
+ 
++        cur = build_neuron_residual(cur, il);
++
+         cur = ggml_add(ctx0, cur, ffn_inp);
+diff --git a/src/models/qwen3vl.cpp b/src/models/qwen3vl.cpp
+--- a/src/models/qwen3vl.cpp
++++ b/src/models/qwen3vl.cpp
+@@ -142,4 +142,6 @@
+                 LLM_FFN_SILU, LLM_FFN_PAR, il);
+         cb(cur, "ffn_out", il);
+ 
++        cur = build_neuron_residual(cur, il);
++
+         cur = ggml_add(ctx0, cur, ffn_inp);
+diff --git a/src/models/qwen3vlmoe.cpp b/src/models/qwen3vlmoe.cpp
+--- a/src/models/qwen3vlmoe.cpp
++++ b/src/models/qwen3vlmoe.cpp
+@@ -141,5 +141,5 @@
+                     LLM_FFN_SILU, true,
+                     hparams.expert_weights_scale,
+                     LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX,
+-                    il);
++                    il, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+         cb(moe_out, "ffn_moe_out", il);

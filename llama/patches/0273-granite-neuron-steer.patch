@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 20:22:00 -0800
+Subject: [PATCH] granite: dense, routed, and shared neuron steer
+
+Add the residual before the residual scale on dense granite and minicpm,
+and after the router weight on granitemoe, plus the ungated shared residual.
+MiniCPM and Granite-MoE reuse this graph. The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3133,3 +3133,4 @@
+              arch == LLM_ARCH_AFMOE || arch == LLM_ARCH_MINIMAX_01 ||
+-             arch == LLM_ARCH_CLOVER_MOE)) {
++             arch == LLM_ARCH_CLOVER_MOE ||
++             arch == LLM_ARCH_GRANITE_MOE)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/granite.cpp b/src/models/granite.cpp
+--- a/src/models/granite.cpp
++++ b/src/models/granite.cpp
+@@ -252,3 +252,4 @@
+                 LLM_FFN_SILU, LLM_FFN_PAR, il);
+                 cb(cur, "ffn_out", il);
++        cur = build_neuron_residual(cur, il);
+ 
+@@ -274,4 +275,5 @@
+                 model.layers[il].ffn_up_exps_s,
+                 model.layers[il].ffn_gate_exps_s,
+-                model.layers[il].ffn_down_exps_s);
++                model.layers[il].ffn_down_exps_s,
++                nullptr, nullptr, 1e-5f, true);
+         cb(moe_out, "ffn_moe_out", il);
+@@ -287,3 +287,4 @@
+             cb(ffn_shexp, "ffn_shexp", il);
++            ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+ 
+             cur = ggml_add(ctx0, moe_out, ffn_shexp);

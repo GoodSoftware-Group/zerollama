@@ -10,7 +10,8 @@ import (
 // doctorCheckModelReadiness covers minefield trap 112: a live listener / PID
 // is not the same as an authenticated, answering API (and a green /api/tags
 // is not a loaded runner). Complements trap 53 (which process) with "is it
-// actually serving".
+// actually serving". Addendum: a correct host whose owner was stopped is
+// still 112, not a bad URL. Planned restart without drain is trap 175.
 func doctorCheckModelReadiness() doctorCheck {
 	const name = "serving trap-112 (liveness ≠ readiness)"
 	base, tcpOnly := doctorProbeGoAPI()
@@ -22,7 +23,7 @@ func doctorCheckModelReadiness() doctorCheck {
 				Name:    name,
 				Status:  "warn",
 				Detail:  detail,
-				FixHint: "crash-loops leave a stale listener; require /api/version + /api/tags 200, not just lsof",
+				FixHint: "crash-loops or a stopped owner leave a stale/missing listener (trap 112 addendum); require /api/version + /api/tags 200, not a rewritten OLLAMA_HOST",
 			}
 		}
 		return doctorCheck{
@@ -40,7 +41,7 @@ func doctorCheckModelReadiness() doctorCheck {
 			Name:    name,
 			Status:  "warn",
 			Detail:  fmt.Sprintf("base=%s /api/version HTTP %d /api/tags HTTP %d (trap 112)", base, verStatus, tagsStatus),
-			FixHint: "do not treat PID or TCP as model readiness; wait for version+tags 200",
+			FixHint: "do not treat PID or TCP as model readiness; wait for version+tags 200. Do not rewrite a correct OLLAMA_HOST because the owner was stopped (trap 112 addendum)",
 		}
 	}
 
@@ -51,9 +52,10 @@ func doctorCheckModelReadiness() doctorCheck {
 	}
 	if n == 0 {
 		return doctorCheck{
-			Name:   name,
-			Status: "ok",
-			Detail: fmt.Sprintf("API ready on %s (version+tags 200); no warm runner — PID≠loaded model (trap 112)", base),
+			Name:    name,
+			Status:  "ok",
+			Detail:  fmt.Sprintf("API ready on %s (version+tags 200); no warm runner — PID≠loaded model (trap 112). Empty /api/ps after a restart also drops the session model (trap 175)", base),
+			FixHint: "drain or keep_alive before replacing serve; agents may report generic connection errors while the listener is gone",
 		}
 	}
 	return doctorCheck{

@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 13:59:00 -0800
+Subject: [PATCH] muse-glimmer: dense FFN neuron steer
+
+Add the residual on the SwiGLU down output before ffn_post_norm.
+RMS ffn_norm runs before the feed-forward. The live map is this
+llama.cpp graph.
+---
+diff --git a/src/models/muse-glimmer.cpp b/src/models/muse-glimmer.cpp
+--- a/src/models/muse-glimmer.cpp
++++ b/src/models/muse-glimmer.cpp
+@@ -149,6 +149,7 @@
+                 NULL,
+                 LLM_FFN_SILU, LLM_FFN_PAR, il);
+         cb(cur, "ffn_out", il);
++        cur = build_neuron_residual(cur, il);
+ 
+         cur = ggml_rms_norm(ctx0, cur, post_norm_eps);
+         cur = ggml_mul(ctx0, cur, model.layers[il].ffn_post_norm);

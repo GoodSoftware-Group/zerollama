@@ -88,7 +88,10 @@ type Model struct {
 	System             string
 	License            []string
 	Digest             string
-	Options            map[string]any
+	// WeightBlobDigest is the primary GGUF layer digest (sha256-…). Neuron
+	// catalog, atlas, and residual-median paths key off this, not the manifest digest.
+	WeightBlobDigest string
+	Options          map[string]any
 	// GenerationDefaults are model-authored sampler defaults from GGUF
 	// general.sampling.* or persisted ConfigV2.generation_defaults (HF create).
 	// Applied after server defaults and before GenSampling / Modelfile PARAMETER.
@@ -775,6 +778,7 @@ func loadModelUncached(name string) (*Model, error) {
 		}
 		m.ModelPath = path
 		m.ParentModel = parent
+		m.WeightBlobDigest = metaDigest
 		if md, err := readGGUFMetadata(metaDigest); err == nil {
 			m.metadata = md
 		}

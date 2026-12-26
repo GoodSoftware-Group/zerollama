@@ -16,6 +16,26 @@ import (
 	"github.com/ollama/ollama/llm"
 )
 
+func TestClientDetokenize(t *testing.T) {
+	want := []int{1, 2, 8, 9}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/detokenize" || r.Method != http.MethodPost {
+			t.Errorf("wrong endpoint: %s %s", r.Method, r.URL.Path)
+		}
+		var got []int
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("ids changed: %v %v", got, err)
+		}
+		_ = json.NewEncoder(w).Encode("history<turn|>\nabcd")
+	}))
+	defer srv.Close()
+	client := &Client{port: srv.Listener.Addr().(*net.TCPAddr).Port, client: srv.Client()}
+	text, err := client.Detokenize(context.Background(), want)
+	if err != nil || text != "history<turn|>\nabcd" {
+		t.Fatalf("text %q err %v", text, err)
+	}
+}
+
 func TestClientScore(t *testing.T) {
 	input := llm.ScoreRequest{MaxTokens: 2048, Rows: []llm.ScoreRow{{Prompt: "prompt", Candidates: []string{"A", "B"}}}}
 	for _, status := range []int{http.StatusOK, http.StatusBadRequest} {

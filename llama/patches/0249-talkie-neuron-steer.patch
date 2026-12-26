@@ -1,0 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 14:02:00 -0800
+Subject: [PATCH] talkie: dense FFN neuron steer
+
+Add the residual on the SwiGLU down output before the residual add.
+A non-parametric RMS runs before the feed-forward. The live map is
+this llama.cpp graph.
+---
+diff --git a/src/models/talkie.cpp b/src/models/talkie.cpp
+--- a/src/models/talkie.cpp
++++ b/src/models/talkie.cpp
+@@ -110,5 +110,6 @@
+                 nullptr,
+                 LLM_FFN_SILU, LLM_FFN_PAR, il);
+         cb(cur, "ffn_out", il);
++        cur = build_neuron_residual(cur, il);
+ 
+         cur = ggml_add(ctx0, cur, ffn_inp);

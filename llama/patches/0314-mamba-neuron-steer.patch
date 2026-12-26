@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 12:45:00 -0800
+Subject: [PATCH] mamba: out-projection neuron steer
+
+Add the residual after the SSM out projection on mamba and mamba2.
+The conv, the scan, and the grouped norm stay unhooked.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/models/mamba.cpp b/src/models/mamba.cpp
+--- a/src/models/mamba.cpp
++++ b/src/models/mamba.cpp
+@@ -103,7 +103,8 @@
+         if (model.arch == LLM_ARCH_MAMBA2) {
+             cur = build_mamba2_layer(rs_inp, cur, ubatch, il);
+         } else {
+             cur = build_mamba_layer(rs_inp, cur, ubatch, il);
+         }
++        cur = build_neuron_residual(cur, il);
+ 
+         if (il == n_layer - 1 && inp_out_ids) {

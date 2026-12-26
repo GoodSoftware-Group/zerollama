@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 10:40:00 -0800
+Subject: [PATCH] kolibri1: routed and shared neuron steer
+
+Add the residual after the router weight on the routed down, and on the
+ungated shared down. The selection bias stays on the top-k only. The
+post-norm stays after both hooks. The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3157,3 +3157,4 @@
+              arch == LLM_ARCH_XING4_0 ||
+-             arch == LLM_ARCH_GROK)) {
++             arch == LLM_ARCH_GROK ||
++             arch == LLM_ARCH_KOLIBRI1)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/kolibri1.cpp b/src/models/kolibri1.cpp
+--- a/src/models/kolibri1.cpp
++++ b/src/models/kolibri1.cpp
+@@ -142,5 +142,6 @@
+                 (llama_expert_gating_func_type) hparams.expert_gating_func,
+                 il,
+                 logits,
+-                nullptr, nullptr, nullptr, nullptr, selected);
++                nullptr, nullptr, nullptr, nullptr, selected,
++                nullptr, 1e-5f, true);
+         cb(moe_out, "ffn_moe_out", il);
+@@ -151,5 +152,6 @@
+                 layer.ffn_down_shexp, nullptr, nullptr, nullptr,
+                 LLM_FFN_SILU, LLM_FFN_PAR, il);
+         cb(shared, "ffn_shexp_out", il);
++        shared = build_neuron_shared_residual(shared, nullptr, il);
+ 
+         cur = ggml_add(ctx0, moe_out, shared);

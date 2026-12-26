@@ -626,6 +626,105 @@ func TestSchedGetRunner(t *testing.T) {
 	b.ctxDone()
 }
 
+func TestGetRunnerWaitsUntilUnloadParks(t *testing.T) {
+	ctx := context.Background()
+	s := InitScheduler(ctx)
+	model := &Model{Name: "gemma4:26b-optiq"}
+	key := schedulerModelKey(model)
+	s.loadedMu.Lock()
+	ch, owned := s.trackModelCloseLocked(key)
+	s.loadedMu.Unlock()
+	if !owned || ch == nil {
+		t.Fatal("expected to own the unload")
+	}
+
+	reqCtx, reqCancel := context.WithCancel(ctx)
+	defer reqCancel()
+	opts := api.DefaultOptions()
+	opts.NumCtx = 81920
+	queued := make(chan struct{})
+	go func() {
+		s.GetRunner(reqCtx, model, opts, &api.Duration{Duration: 30 * time.Minute}, nil)
+		close(queued)
+	}()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for s.modelCloseWaiters.Load() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("GetRunner did not wait for the park")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if s.pending.Len() != 0 {
+		t.Fatal("queued a load while the session is still parking")
+	}
+
+	s.finishModelClose(key, ch)
+	select {
+	case <-queued:
+	case <-time.After(2 * time.Second):
+		t.Fatal("GetRunner stayed blocked after the park finished")
+	}
+	if s.pending.Len() != 1 {
+		t.Fatalf("pending %d, want the load that restores the parked session", s.pending.Len())
+	}
+}
+
+func TestPendingLoadWaitsUntilUnloadParks(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := InitScheduler(ctx)
+	model := &Model{Name: "gemma4:26b-optiq"}
+	key := schedulerModelKey(model)
+	loaded := make(chan struct{}, 1)
+	s.getGpuFn = func(context.Context, []ml.FilteredRunnerDiscovery) []ml.DeviceInfo { return nil }
+	s.getSystemInfoFn = func() ml.SystemInfo { return ml.SystemInfo{} }
+	s.loadFn = func(*LlmRequest, ml.SystemInfo, []ml.DeviceInfo, bool) bool {
+		select {
+		case loaded <- struct{}{}:
+		default:
+		}
+		return false
+	}
+	s.loadedMu.Lock()
+	ch, owned := s.trackModelCloseLocked(key)
+	s.loadedMu.Unlock()
+	if !owned || ch == nil {
+		t.Fatal("expected to own the unload")
+	}
+
+	opts := api.DefaultOptions()
+	req := &LlmRequest{
+		ctx:             ctx,
+		model:           model,
+		opts:            opts,
+		sessionDuration: &api.Duration{Duration: 30 * time.Minute},
+		successCh:       make(chan *runnerRef, 1),
+		errCh:           make(chan error, 1),
+	}
+	if !s.pending.Push(req) {
+		t.Fatal("queue the retry")
+	}
+
+	s.processOnePending(ctx)
+	select {
+	case <-loaded:
+		t.Fatal("started a load while the session is still parking")
+	default:
+	}
+	if s.pending.Len() != 1 {
+		t.Fatalf("pending %d, want the request held until the park finishes", s.pending.Len())
+	}
+
+	s.finishModelClose(key, ch)
+	s.processOnePending(ctx)
+	select {
+	case <-loaded:
+	default:
+		t.Fatal("load did not start after the park finished")
+	}
+}
+
 func TestSchedGetRunnerUsesDigestKeyWhenModelPathEmpty(t *testing.T) {
 	ctx, done := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer done()
@@ -653,6 +752,28 @@ func TestSchedGetRunnerUsesDigestKeyWhenModelPathEmpty(t *testing.T) {
 	require.Empty(t, successCh)
 	require.Empty(t, errCh)
 	require.Equal(t, 1, s.pending.Len())
+}
+
+func TestLoadContextSurvivesClientCancelWhenKept(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	kept := &LlmRequest{
+		ctx:             ctx,
+		sessionDuration: &api.Duration{Duration: 30 * time.Minute},
+	}
+	if err := loadContext(kept).Err(); err != nil {
+		t.Fatalf("keep_alive load died with the client: %v", err)
+	}
+	drop := &LlmRequest{
+		ctx:             ctx,
+		sessionDuration: &api.Duration{Duration: 0},
+	}
+	if loadContext(drop).Err() == nil {
+		t.Fatal("keep_alive 0 kept loading after the client left")
+	}
+	if loadContext(&LlmRequest{ctx: ctx}).Err() == nil {
+		t.Fatal("omitted keep_alive kept loading after the client left")
+	}
 }
 
 func TestSchedGetRunnerReusesSameDigestWhenModelPathEmpty(t *testing.T) {
@@ -1369,6 +1490,40 @@ func TestSchedAlreadyCanceled(t *testing.T) {
 	require.ErrorIs(t, <-scenario1a.req.errCh, context.Canceled)
 }
 
+func TestModelClosePendingBlocksLoad(t *testing.T) {
+	s := &Scheduler{}
+	const key = "gemma4:26b-optiq"
+	if s.modelClosePending(key) {
+		t.Fatal("close pending with no unload")
+	}
+	s.modelClosing = map[string]chan struct{}{key: make(chan struct{})}
+	if !s.modelClosePending(key) {
+		t.Fatal("unload did not count as pending")
+	}
+	if s.modelClosePending("other") {
+		t.Fatal("unrelated model counted as pending")
+	}
+}
+
+func TestWaitUntilReadyRejectsExitedRunner(t *testing.T) {
+	runner := &runnerRef{llama: &mockLlm{exited: true}}
+	err := runner.waitUntilReady(context.Background())
+	if !errors.Is(err, errRunnerExited) {
+		t.Fatalf("waitUntilReady() = %v, want exited runner", err)
+	}
+	if !runner.subprocessExited() {
+		t.Fatal("subprocessExited() = false, want true")
+	}
+
+	live := &runnerRef{llama: &mockLlm{}}
+	if err := live.waitUntilReady(context.Background()); err != nil {
+		t.Fatalf("live runner: %v", err)
+	}
+	if live.subprocessExited() {
+		t.Fatal("live runner reported exited")
+	}
+}
+
 type mockLlm struct {
 	modelPath         string
 	pingResp          error
@@ -1382,8 +1537,10 @@ type mockLlm struct {
 	detonekizeRespErr error
 	closeResp         error
 	closeCalled       bool
+	parkCalled        bool
 	closeBlock        chan struct{} // if set, Close waits until closed (hang regression tests)
 	waitGate          chan struct{} // if set, WaitUntilRunning blocks until closed
+	exited            bool
 	vramSize          uint64
 	totalSize         uint64
 	vramByGPU         map[ml.DeviceID]uint64
@@ -1414,6 +1571,8 @@ func (s *mockLlm) Load(ctx context.Context, sytemInfo ml.SystemInfo, gpus []ml.D
 	}
 	return gpuIDs, nil
 }
+func (s *mockLlm) Exited() bool { return s.exited }
+
 func (s *mockLlm) Ping(ctx context.Context) error { return s.pingResp }
 func (s *mockLlm) WaitUntilRunning(ctx context.Context) error {
 	if s.waitGate != nil {
@@ -1445,6 +1604,11 @@ func (s *mockLlm) Detokenize(ctx context.Context, tokens []int) (string, error) 
 	return s.detokenizeResp, s.detonekizeRespErr
 }
 
+func (s *mockLlm) ParkKV(ctx context.Context) error {
+	s.parkCalled = true
+	return nil
+}
+
 func (s *mockLlm) Close() error {
 	if s.closeBlock != nil {
 		<-s.closeBlock
@@ -1464,6 +1628,37 @@ func (s *mockLlm) ContextLength() int {
 		return s.contextLength
 	}
 	return 0
+}
+
+func TestShutdownUnloadParksInUseRunner(t *testing.T) {
+	s := InitScheduler(context.Background())
+	mock := &mockLlm{}
+	runner := &runnerRef{
+		model:     &Model{Name: "gemma4:26b-optiq", ModelPath: "/fake/gemma"},
+		modelPath: "/fake/gemma",
+		modelKey:  "gemma",
+		llama:     mock,
+		pid:       1,
+	}
+	runner.refCount = 1
+	s.loadedMu.Lock()
+	s.loaded["gemma"] = runner
+	s.loadedMu.Unlock()
+
+	s.unloadForShutdown()
+
+	if !mock.parkCalled {
+		t.Fatal("in-use runner was not parked on shutdown")
+	}
+	if !mock.closeCalled {
+		t.Fatal("in-use runner was not closed on shutdown")
+	}
+	s.loadedMu.Lock()
+	_, still := s.loaded["gemma"]
+	s.loadedMu.Unlock()
+	if still {
+		t.Fatal("runner stayed loaded after shutdown unload")
+	}
 }
 
 // TestImageGenRunnerCanBeEvicted verifies that an image generation model

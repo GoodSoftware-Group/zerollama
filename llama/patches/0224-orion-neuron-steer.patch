@@ -1,0 +1,18 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Thu, 26 Nov 2026 21:10:00 -0800
+Subject: [PATCH] orion: dense FFN neuron steer
+
+Add the residual on the SwiGLU down output before the residual add.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/models/orion.cpp b/src/models/orion.cpp
+--- a/src/models/orion.cpp
++++ b/src/models/orion.cpp
+@@ -104,5 +104,6 @@
+                 NULL,
+                 LLM_FFN_SILU, LLM_FFN_PAR, il);
+         cb(cur, "ffn_out", il);
++        cur = build_neuron_residual(cur, il);
+ 
+         cur = ggml_add(ctx0, cur, ffn_inp);

@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 20:18:00 -0800
+Subject: [PATCH] clover_moe: routed and shared neuron steer
+
+Add the residual after the router weight on every layer, and the shared
+residual after the sigmoid gate. The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3030,3 +3030,4 @@
+              arch == LLM_ARCH_MELLUM || arch == LLM_ARCH_BEAM ||
+-             arch == LLM_ARCH_AFMOE || arch == LLM_ARCH_MINIMAX_01)) {
++             arch == LLM_ARCH_AFMOE || arch == LLM_ARCH_MINIMAX_01 ||
++             arch == LLM_ARCH_CLOVER_MOE)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/clover-moe.cpp b/src/models/clover-moe.cpp
+--- a/src/models/clover-moe.cpp
++++ b/src/models/clover-moe.cpp
+@@ -401,5 +401,6 @@
+             nullptr, model.layers[il].ffn_gate_up_exps,
+             model.layers[il].ffn_up_exps_s,
+             model.layers[il].ffn_gate_exps_s,
+-            model.layers[il].ffn_down_exps_s);
++            model.layers[il].ffn_down_exps_s,
++            nullptr, nullptr, 1e-5f, true);
+     cb(moe_out, "ffn_moe_out", il);
+@@ -421,3 +422,4 @@
+         ffn_shexp = ggml_mul(ctx0, ffn_shexp, shared_gate);
+         cb(ffn_shexp, "ffn_shexp_gated", il);
++        ffn_shexp = build_neuron_shared_residual(ffn_shexp, shared_gate, il);
+         cur = ggml_add(ctx0, moe_out, ffn_shexp);

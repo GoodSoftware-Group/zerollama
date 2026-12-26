@@ -1,8 +1,10 @@
 package mlxrunner
 
 import (
+	"slices"
 	"testing"
 
+	"github.com/ollama/ollama/x/mlxrunner/cache"
 	"github.com/ollama/ollama/x/mlxrunner/mlx"
 	"github.com/ollama/ollama/x/mlxrunner/sample"
 )
@@ -404,5 +406,45 @@ func TestSpecOpenEnabled(t *testing.T) {
 	}
 	if specOpenEnabled(Request{CompletionRequest: CompletionRequest{Grammar: "root ::= \"a\""}}) {
 		t.Fatal("grammar")
+	}
+}
+
+func TestUnkeyedProbeDoesNotBindSpeculation(t *testing.T) {
+	t.Setenv("ZEROLLAMA_MLX_PLD", "")
+	runner := &Runner{}
+	runner.cache.probeAside = true
+	spec := newSpeculation(runner, nil)
+	if spec == nil {
+		t.Fatal("pld speculation missing")
+	}
+	echo := []int32{10, 11, 12, 13, 14, 10, 11, 12, 13, 14}
+	if opened := spec.open(Request{Tokens: echo}, nil); opened != nil {
+		t.Fatal("unkeyed probe opened speculation")
+	}
+	if len(spec.caches) != 0 {
+		t.Fatal("unkeyed probe stored a cache binding")
+	}
+	runner.cache.probeAside = false
+	if opened := spec.open(Request{Tokens: echo}, nil); opened == nil {
+		t.Fatal("open after the probe did not draft")
+	}
+}
+
+func TestBoundSpeculationIgnoresProbeCaches(t *testing.T) {
+	t.Setenv("ZEROLLAMA_MLX_PLD", "")
+	runner := &Runner{}
+	spec := newSpeculation(runner, nil)
+	if spec == nil {
+		t.Fatal("pld speculation missing")
+	}
+	keyed := []cache.Cache{new(cache.KVCache)}
+	spec.caches = keyed
+	probe := []cache.Cache{new(cache.KVCache)}
+	echo := []int32{10, 11, 12, 13, 14, 10, 11, 12, 13, 14}
+	if opened := spec.open(Request{Tokens: echo}, probe); opened != nil {
+		t.Fatal("probe slice opened speculation on the Hermes binding")
+	}
+	if !slices.Equal(spec.caches, keyed) {
+		t.Fatal("probe slice replaced the Hermes binding")
 	}
 }

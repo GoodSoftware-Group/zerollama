@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 00:13:00 -0800
+Subject: [PATCH] xing4_0: dense, routed, and shared neuron steer
+
+Add the residual on a lead dense down, after the router weight on a
+routed layer, and on the ungated shared down. The hyper-connection mix
+stays after the hook. The MTP block stays unhooked. The live map is
+this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3155,3 +3155,4 @@
+              arch == LLM_ARCH_QWEN4EXP ||
+-             arch == LLM_ARCH_GLM_DSA)) {
++             arch == LLM_ARCH_GLM_DSA ||
++             arch == LLM_ARCH_XING4_0)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/xing4-0.cpp b/src/models/xing4-0.cpp
+--- a/src/models/xing4-0.cpp
++++ b/src/models/xing4-0.cpp
+@@ -758,4 +758,5 @@
+                 layer.ffn_down, nullptr, nullptr,
+                 nullptr, LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         } else {
+@@ -774,4 +775,5 @@
+                 il,
+                 nullptr,
+-                layer.ffn_gate_up_exps);
++                layer.ffn_gate_up_exps,
++                nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+             cb(moe_out, "ffn_moe_out", il);
+@@ -787,3 +787,4 @@
+                 cb(ffn_shexp, "ffn_shexp", il);
++                ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+ 
+                 cur = ggml_add(ctx0, moe_out, ffn_shexp);

@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 13:50:00 -0800
+Subject: [PATCH] bert: dense and nomic-bert-moe neuron steer
+
+Add the residual after each dense down on the shared bert graph.
+Routed nomic-bert-moe layers steer inside build_moe_ffn.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/models/bert.cpp b/src/models/bert.cpp
+--- a/src/models/bert.cpp
++++ b/src/models/bert.cpp
+@@ -177,5 +177,6 @@
+                     LLM_FFN_GELU, false,
+                     hparams.expert_weights_scale,
+                     LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX,
+-                    il);
++                    il,
++                    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+             cb(cur, "ffn_moe_out", il);
+@@ -206,4 +207,8 @@
+         }
+ 
++        if (!(hparams.moe_every_n_layers > 0 && il % hparams.moe_every_n_layers == 1)) {
++            cur = build_neuron_residual(cur, il);
++        }
++
+         // attentions bypass the intermediate layer
+         cur = ggml_add(ctx0, cur, ffn_inp);
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3050,3 +3050,4 @@
+              arch == LLM_ARCH_LLADA_MOE ||
+-             arch == LLM_ARCH_RND1)) {
++             arch == LLM_ARCH_RND1 ||
++             arch == LLM_ARCH_NOMIC_BERT_MOE)) {
+         ggml_tensor * steer_weights = weights;

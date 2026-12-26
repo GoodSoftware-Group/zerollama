@@ -10,6 +10,7 @@ package ggml
 import "C"
 
 import (
+	"fmt"
 	"unsafe"
 
 	fsggml "github.com/ollama/ollama/fs/ggml"
@@ -50,6 +51,29 @@ func ConvertToF32(data []byte, dtype uint32, nelements uint64) []float32 {
 		panic("unsupported quantization format")
 	}
 	return f32s
+}
+
+// ConvertToF32Err dequantizes raw row bytes. Dtype 4 is Ollama's on-disk MXFP4
+// (kind 4); it is nibble-swapped into ggml type 39 before the same dequant.
+// The caller's buffer is left unchanged.
+func ConvertToF32Err(data []byte, dtype uint32, nelements uint64) (out []float32, err error) {
+	if dtype == 4 {
+		copied := append([]byte(nil), data...)
+		SwapOllamaMXFP4InPlace(copied)
+		data = copied
+		dtype = uint32(C.GGML_TYPE_MXFP4)
+	}
+	if nelements > 0 && len(data) == 0 {
+		return nil, fmt.Errorf("dequantize dtype %d: empty buffer", dtype)
+	}
+	defer func() {
+		if rec := recover(); rec != nil {
+			err = fmt.Errorf("dequantize dtype %d: %v", dtype, rec)
+			out = nil
+		}
+	}()
+	out = ConvertToF32(data, dtype, nelements)
+	return out, nil
 }
 
 func Quantize(newType fsggml.TensorType, f32s []float32, shape []uint64) []byte {

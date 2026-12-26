@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 17:37:00 -0800
+Subject: [PATCH] maple: routed neuron steer
+
+Add the residual after the router weight on every layer. The weight
+scale on this graph is 1. There is no dense down and no shared expert.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3027,3 +3027,3 @@
+              arch == LLM_ARCH_FLINT || arch == LLM_ARCH_ERNIE4_5_MOE ||
+-             arch == LLM_ARCH_DBRX)) {
++             arch == LLM_ARCH_DBRX || arch == LLM_ARCH_MAPLE)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/maple.cpp b/src/models/maple.cpp
+--- a/src/models/maple.cpp
++++ b/src/models/maple.cpp
+@@ -121,5 +121,6 @@
+                 LLM_FFN_SILU, true,
+                 1.0f,
+                 LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX,
+-                il);
++                il,
++                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+         cb(cur, "ffn_moe_out", il);

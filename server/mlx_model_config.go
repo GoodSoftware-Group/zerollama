@@ -6,6 +6,7 @@ package server
 // See docs/design/apple/mlx-agent-prompts.md.
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"time"
@@ -95,6 +96,14 @@ func loadMLXGenerationSampling(m *Model) {
 
 func effectiveChatPromptBudget(opts *api.Options, model *Model, runnerCtxLen int) int {
 	budget := chatPromptTokenBudget(opts)
+	// The runner reports the soft num_ctx. MLX KV is not a buffer of that
+	// size; it grows with the prompt up to the model context. Capping the
+	// prompt at Hermes' 81920 drops the head once the session passes it,
+	// and the parked prefix no longer matches. The next turn prefills the
+	// session.
+	if model != nil && model.IsMLX() {
+		runnerCtxLen = 0
+	}
 	modelCap := modelMaxNumCtx(model)
 	if runnerCtxLen > 0 && (modelCap <= 0 || runnerCtxLen < modelCap) {
 		modelCap = runnerCtxLen
@@ -103,6 +112,9 @@ func effectiveChatPromptBudget(opts *api.Options, model *Model, runnerCtxLen int
 		return budget
 	}
 	ctxBudget := renderPromptTokenBudget(modelCap, optsNumPredict(opts))
+	if model != nil && model.IsMLX() && ctxBudget > budget {
+		return ctxBudget
+	}
 	if budget <= 0 || ctxBudget < budget {
 		return ctxBudget
 	}
@@ -212,7 +224,12 @@ func logLargeMLXPromptIfNeeded(m *Model, promptTokens []int, opts *api.Options) 
 
 // emitMLXPrefillStatus forwards mlxrunner prefill heartbeats to streaming clients.
 // Returns true when the chunk was handled (no token content to emit).
-func emitMLXPrefillStatus(ch chan<- any, model string, prefillProcessed, prefillTotal int, content string, done bool) bool {
+//
+// The send must not block after the client has gone. A full channel with no
+// reader stuck the completion callback, the MLX thread stayed inside that
+// prefill, and the retry died before it could resume the prefix already
+// computed (the 18s empty reply after the 206s gemma miss).
+func emitMLXPrefillStatus(ctx context.Context, ch chan<- any, model string, prefillProcessed, prefillTotal int, content string, done bool) bool {
 	if ch == nil || prefillProcessed <= 0 || content != "" || done {
 		return false
 	}
@@ -220,11 +237,11 @@ func emitMLXPrefillStatus(ch chan<- any, model string, prefillProcessed, prefill
 	if prefillTotal > 0 {
 		detail = fmt.Sprintf("%d/%d tokens", prefillProcessed, prefillTotal)
 	}
-	writeChatStatus(ch, model, "prefill", detail, prefillProcessed, 0)
+	deliverStreamChunk(ctx, ch, chatStatusChunk(model, "prefill", detail, prefillProcessed, 0))
 	return true
 }
 
-func emitMLXPrefillGenerateStatus(ch chan<- any, model string, prefillProcessed, prefillTotal int, content string, done bool) bool {
+func emitMLXPrefillGenerateStatus(ctx context.Context, ch chan<- any, model string, prefillProcessed, prefillTotal int, content string, done bool) bool {
 	if ch == nil || prefillProcessed <= 0 || content != "" || done {
 		return false
 	}
@@ -232,6 +249,6 @@ func emitMLXPrefillGenerateStatus(ch chan<- any, model string, prefillProcessed,
 	if prefillTotal > 0 {
 		detail = fmt.Sprintf("%d/%d tokens", prefillProcessed, prefillTotal)
 	}
-	writeGenerateStatus(ch, model, "prefill", detail, prefillProcessed, 0)
+	deliverStreamChunk(ctx, ch, generateStatusChunk(model, "prefill", detail, prefillProcessed, 0))
 	return true
 }

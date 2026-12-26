@@ -1,0 +1,18 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 01:16:00 -0800
+Subject: [PATCH] falcon-h1: dense neuron steer
+
+Add the residual after the down. The Mamba mixer stays unhooked. The
+live map is this llama.cpp graph.
+---
+diff --git a/src/models/falcon-h1.cpp b/src/models/falcon-h1.cpp
+--- a/src/models/falcon-h1.cpp
++++ b/src/models/falcon-h1.cpp
+@@ -188,5 +188,6 @@
+                 model.layers[il].ffn_down, model.layers[il].ffn_down_b, NULL,
+                 NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
+         cb(cur, "ffn_out", il);
++        cur = build_neuron_residual(cur, il);
+ 
+         cur = ggml_add(ctx0, cur, inpSA);

@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 01:19:00 -0800
+Subject: [PATCH] gptneox: dense FFN neuron steer
+
+Add the residual on the GELU down output before the residual add on
+both the parallel-residual path and the sequential path. The live map
+is this llama.cpp graph.
+---
+diff --git a/src/models/gptneox.cpp b/src/models/gptneox.cpp
+--- a/src/models/gptneox.cpp
++++ b/src/models/gptneox.cpp
+@@ -150,6 +150,7 @@
+                     NULL,
+                     LLM_FFN_GELU, LLM_FFN_SEQ, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+ 
+             cur = ggml_add(ctx0, cur, inpL);
+             cb(cur, "ffn_out", il);
+@@ -182,5 +183,6 @@
+                     NULL,
+                     LLM_FFN_GELU, LLM_FFN_SEQ, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+ 
+             cur = ggml_add(ctx0, cur, ffn_inp);

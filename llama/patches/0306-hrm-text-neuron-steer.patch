@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 11:20:00 -0800
+Subject: [PATCH] hrm-text: dense neuron steer
+
+Add the residual after the down. Later cycles reuse the stored low and
+high blocks. The attention gate stays unhooked. The live map is this
+llama.cpp graph.
+---
+diff --git a/src/models/hrm-text.cpp b/src/models/hrm-text.cpp
+--- a/src/models/hrm-text.cpp
++++ b/src/models/hrm-text.cpp
+@@ -158,6 +158,12 @@
+             nullptr,
+             LLM_FFN_SILU, LLM_FFN_PAR, s);
+         cb(cur, "ffn_out", s);
++        // Later cycles reuse this down. The address is the stored block.
++        const int lps = model.hparams.n_hrm_layers_per_stack;
++        const int period = (int) model.hparams.n_hrm_l_cycles + 1;
++        const int which = lps > 0 ? (slot_base / lps) % period : 0;
++        const int phys = (which == (int) model.hparams.n_hrm_l_cycles ? lps : 0) + il;
++        cur = build_neuron_residual(cur, phys);
+ 
+         cur = ggml_add(ctx0, cur, inpSA);
+         cb(cur, "ffn_add", s);

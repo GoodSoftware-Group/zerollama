@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 21:32:00 -0800
+Subject: [PATCH] deepseek32: dense, routed, and shared neuron steer
+
+Add the residual on a dense lead down, after the router weight on a routed
+layer, and on the ungated shared down. The MTP block stays unhooked. The
+live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3147,3 +3147,4 @@
+              arch == LLM_ARCH_HY_V3 ||
+-             arch == LLM_ARCH_HY_V4)) {
++             arch == LLM_ARCH_HY_V4 ||
++             arch == LLM_ARCH_DEEPSEEK32)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/deepseek32.cpp b/src/models/deepseek32.cpp
+--- a/src/models/deepseek32.cpp
++++ b/src/models/deepseek32.cpp
+@@ -407,3 +407,4 @@
+                 NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         } else {
+@@ -425,4 +426,5 @@
+                 model.layers[il].ffn_up_exps_s,
+                 model.layers[il].ffn_gate_exps_s,
+-                model.layers[il].ffn_down_exps_s);
++                model.layers[il].ffn_down_exps_s,
++                nullptr, nullptr, 1e-5f, true);
+             cb(moe_out, "ffn_moe_out", il);
+@@ -438,3 +438,4 @@
+                 cb(ffn_shexp, "ffn_shexp", il);
++                ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+ 
+                 cur = ggml_add(ctx0, moe_out, ffn_shexp);

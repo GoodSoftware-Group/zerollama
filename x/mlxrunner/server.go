@@ -10,7 +10,9 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/ollama/ollama/envconfig"
@@ -68,6 +70,25 @@ func Execute(args []string) error {
 	runnerCtx, cancelRunner := context.WithCancel(context.Background())
 	defer cancelRunner()
 
+	// Unload sends SIGTERM when the park HTTP call outlasts its wait.
+	// Finish the MLX job already on the thread — that job is the quantize
+	// and the file write — and exit. SIGKILL cannot be caught and drops
+	// the prefix the next load would have resumed.
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		slog.Info("mlx runner SIGTERM; finishing the current job before exit")
+		if err := finishMLXJob(worker, func() {
+			uma.Release()
+			mlx.Sweep()
+			mlx.ClearCache()
+		}); err != nil {
+			slog.Warn("mlx runner stop", "error", err)
+		}
+		os.Exit(0)
+	}()
+
 	runner := Runner{
 		Requests:      make(chan Request),
 		EmbedRequests: make(chan EmbeddingRequest),
@@ -98,6 +119,27 @@ func Execute(args []string) error {
 	)
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/cache/park", func(w http.ResponseWriter, r *http.Request) {
+		// Unload asks this process to exit after the call returns. Cancel
+		// the completion that still holds the MLX thread so its pipeline
+		// parks the prefix already computed, instead of this call waiting
+		// out the rest of the prefill and then losing it. The call itself
+		// is not tied to the client context: a timed-out unload must not
+		// drop the write that is queued behind that completion.
+		runner.cancelActive()
+		result, err := mlxthread.Call(context.Background(), runner.mlxThread, func() (kvParkResult, error) {
+			return runner.parkKV()
+		})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(result); err != nil {
+			slog.Error("Failed to encode kv park response", "error", err)
+		}
+	})
+
 	mux.HandleFunc("GET /v1/status", func(w http.ResponseWriter, r *http.Request) {
 		tune, _ := LastRunTuneReport()
 		if err := json.NewEncoder(w).Encode(statusResponse{
@@ -132,7 +174,12 @@ func Execute(args []string) error {
 	})
 
 	mux.HandleFunc("POST /v1/completions", func(w http.ResponseWriter, r *http.Request) {
-		request := Request{Responses: make(chan CompletionResponse)}
+		// A 65k prefill emits a status once per chunk. Unbuffered, that
+		// send waits until this handler finishes writing the previous
+		// one. A client that has already stopped reading leaves the
+		// write stuck, the MLX thread never reaches the checkpoint, and
+		// the retry cold-prefills the session.
+		request := Request{Responses: make(chan CompletionResponse, completionResponseBuffer)}
 
 		if err := json.NewDecoder(r.Body).Decode(&request.CompletionRequest); err != nil {
 			slog.Error("Failed to decode request", "error", err)
@@ -167,12 +214,28 @@ func Execute(args []string) error {
 
 		var cancel context.CancelFunc
 		request.Ctx, cancel = context.WithCancel(r.Context())
-		defer cancel()
+		slot := &activeCancel{cancel: cancel}
+		runner.trackActive(slot)
+		accepted := false
+		defer runner.untrackActive(slot)
+		defer func() {
+			// Cancel first so the pipeline stops the next chunk, then keep
+			// reading until it closes the channel. Leaving this select while
+			// a prefill status is blocked on the unbuffered send pins the
+			// MLX thread. The retry then waits out the client timeout and
+			// never resumes the prefix that chunk already computed.
+			if !accepted {
+				cancel()
+				return
+			}
+			releaseCompletion(cancel, request.Responses)
+		}()
 
 		select {
 		case <-r.Context().Done():
 			return
 		case runner.Requests <- request:
+			accepted = true
 		}
 
 		w.Header().Set("Content-Type", "application/jsonl")
@@ -220,6 +283,28 @@ func Execute(args []string) error {
 		}
 	})
 
+	// The prompt chain decodes the token prefix the next splice will replay.
+	// Without this, that cut is dropped and the retry prefills the session.
+	mux.HandleFunc("POST /v1/detokenize", func(w http.ResponseWriter, r *http.Request) {
+		if runner.Tokenizer == nil {
+			http.Error(w, "tokenizer unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		var ids []int
+		if err := json.NewDecoder(r.Body).Decode(&ids); err != nil {
+			http.Error(w, "Bad Request", http.StatusBadRequest)
+			return
+		}
+		conv := make([]int32, len(ids))
+		for i, id := range ids {
+			conv[i] = int32(id)
+		}
+		if err := json.NewEncoder(w).Encode(runner.Tokenizer.Decode(conv)); err != nil {
+			slog.Error("Failed to encode detokenize response", "error", err)
+			http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		}
+	})
+
 	for source, target := range map[string]string{
 		"GET /health":      "/v1/status",
 		"POST /load":       "/v1/models",
@@ -248,6 +333,23 @@ func Execute(args []string) error {
 	}))
 }
 
+// completionResponseBuffer holds one status per prefill chunk of a 65k
+// prompt, plus the terminal line, so the MLX thread can checkpoint
+// without waiting for the HTTP write.
+const completionResponseBuffer = 64
+
+// releaseCompletion stops the pipeline and receives until it finishes.
+// The completion channel is unbuffered. Returning from the handler while
+// a send is in progress never unblocks that send, and the retry cannot
+// resume the prefix.
+func releaseCompletion(cancel context.CancelFunc, responses <-chan CompletionResponse) {
+	if cancel != nil {
+		cancel()
+	}
+	for range responses {
+	}
+}
+
 type statusRecorder struct {
 	http.ResponseWriter
 	code int
@@ -260,6 +362,18 @@ func (w *statusRecorder) WriteHeader(code int) {
 
 func (w *statusRecorder) Status() string {
 	return strconv.Itoa(w.code) + " " + http.StatusText(w.code)
+}
+
+// finishMLXJob waits until the MLX thread's current job returns, then
+// runs cleanup. The current job is the park write when unload races it.
+func finishMLXJob(worker *mlxthread.Thread, cleanup func()) error {
+	if worker == nil {
+		if cleanup != nil {
+			cleanup()
+		}
+		return nil
+	}
+	return worker.Stop(context.Background(), cleanup)
 }
 
 func (w *statusRecorder) Flush() {

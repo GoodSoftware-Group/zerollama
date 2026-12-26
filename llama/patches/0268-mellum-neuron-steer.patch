@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 19:57:00 -0800
+Subject: [PATCH] mellum: routed neuron steer
+
+Add the residual after the router weight on every trunk layer. The
+NextN block is left unhooked. The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3028,3 +3028,4 @@
+              arch == LLM_ARCH_DBRX || arch == LLM_ARCH_MAPLE ||
+-             arch == LLM_ARCH_SMALLTHINKER || arch == LLM_ARCH_MINIMAX_M2)) {
++             arch == LLM_ARCH_SMALLTHINKER || arch == LLM_ARCH_MINIMAX_M2 ||
++             arch == LLM_ARCH_MELLUM)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/mellum.cpp b/src/models/mellum.cpp
+--- a/src/models/mellum.cpp
++++ b/src/models/mellum.cpp
+@@ -203,5 +203,6 @@
+                     nullptr, nullptr,
+                     model.layers[il].ffn_up_exps_s,
+                     model.layers[il].ffn_gate_exps_s,
+-                    model.layers[il].ffn_down_exps_s);
++                    model.layers[il].ffn_down_exps_s,
++                    nullptr, nullptr, 1e-5f, true);
+         cb(moe_out, "ffn_moe_out", il);

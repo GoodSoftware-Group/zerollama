@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 01:21:00 -0800
+Subject: [PATCH] jais2: dense FFN neuron steer
+
+Add the residual on the ReLU-squared down output before the residual
+add. Up and down biases stay inside the feed-forward. The live map is
+this llama.cpp graph.
+---
+diff --git a/src/models/jais2.cpp b/src/models/jais2.cpp
+--- a/src/models/jais2.cpp
++++ b/src/models/jais2.cpp
+@@ -120,6 +120,7 @@
+                 NULL,
+                 LLM_FFN_RELU_SQR, LLM_FFN_SEQ, il);
+         cb(cur, "ffn_out", il);
++        cur = build_neuron_residual(cur, il);
+ 
+         // Residual connection
+         inpL = ggml_add(ctx0, cur, ffn_inp);

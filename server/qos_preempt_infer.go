@@ -20,9 +20,6 @@ func (s *Server) bindInferPreemptCancel(ctx context.Context, m *Model, opts map[
 		return ctx, nil
 	}
 	key := modality.ExtractPromptCacheKey(opts)
-	if key == "" {
-		return ctx, nil
-	}
 	inferCtx, cancel := context.WithCancel(ctx)
 	s.sched.mlxGate.bindPreemptCancel(schedulerModelKey(m), key, cancel)
 	return inferCtx, cancel
@@ -31,6 +28,7 @@ func (s *Server) bindInferPreemptCancel(ctx context.Context, m *Model, opts map[
 // maybeEnqueueGeneratePreempted emits a done chunk with done_reason=preempted when
 // soft-preempt canceled the infer context. Returns true when it handled the error.
 func (s *Server) maybeEnqueueGeneratePreempted(
+	ctx context.Context,
 	ch chan<- any,
 	m *Model,
 	opts map[string]any,
@@ -65,12 +63,15 @@ func (s *Server) maybeEnqueueGeneratePreempted(
 	if sentDone != nil {
 		*sentDone = true
 	}
-	ch <- res
+	// The infer context is already cancelled. A blocking send on a full
+	// channel never returns, and the retry cannot resume the prefix.
+	deliverStreamChunk(ctx, ch, res)
 	return true
 }
 
 // maybeEnqueueChatPreempted is the chat counterpart of maybeEnqueueGeneratePreempted.
 func (s *Server) maybeEnqueueChatPreempted(
+	ctx context.Context,
 	ch chan<- any,
 	m *Model,
 	opts map[string]any,
@@ -109,6 +110,6 @@ func (s *Server) maybeEnqueueChatPreempted(
 	if sentDone != nil {
 		*sentDone = true
 	}
-	ch <- res
+	deliverStreamChunk(ctx, ch, res)
 	return true
 }

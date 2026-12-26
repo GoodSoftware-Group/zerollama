@@ -1,0 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Wed, 3 Dec 2026 08:40:00 -0800
+Subject: [PATCH] qwen35: dense neuron steer
+
+Add the residual after the dense down, before the FFN residual add.
+The MTP block stays unhooked.
+---
+diff --git a/src/models/qwen35.cpp b/src/models/qwen35.cpp
+--- a/src/models/qwen35.cpp
++++ b/src/models/qwen35.cpp
+@@ -198,6 +198,7 @@ llama_model_qwen35::graph::graph(const llm_graph_params & params) :
+         // Dense FFN layer - without residual connection
+         cur = build_layer_ffn(attn_post_norm, il);
+         cb(cur, "ffn_out", il);
++        cur = build_neuron_residual(cur, il);
+ 
+         // Residual connection for FFN - add to the tensor from before post_attention_layernorm
+         cur = ggml_add(ctx0, cur, ffn_residual);

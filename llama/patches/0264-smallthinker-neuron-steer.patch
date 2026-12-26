@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 17:40:00 -0800
+Subject: [PATCH] smallthinker: routed neuron steer
+
+Add the residual after the router weight on every layer. The router
+logits are already computed. There is no dense down and no shared
+expert. The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3027,3 +3027,4 @@
+              arch == LLM_ARCH_FLINT || arch == LLM_ARCH_ERNIE4_5_MOE ||
+-             arch == LLM_ARCH_DBRX || arch == LLM_ARCH_MAPLE)) {
++             arch == LLM_ARCH_DBRX || arch == LLM_ARCH_MAPLE ||
++             arch == LLM_ARCH_SMALLTHINKER)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/smallthinker.cpp b/src/models/smallthinker.cpp
+--- a/src/models/smallthinker.cpp
++++ b/src/models/smallthinker.cpp
+@@ -149,6 +149,7 @@
+                     LLM_FFN_RELU, true,
+                     hparams.expert_weights_scale,
+                     static_cast<llama_expert_gating_func_type>(hparams.expert_gating_func),
+-                    il, probs);
++                    il, probs,
++                    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+ 
+         cb(ffn_out, "ffn_out", il);

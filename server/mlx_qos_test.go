@@ -130,4 +130,14 @@ func TestMLXDeferPolicyMatrix(t *testing.T) {
 	if !defer_ || policy != "background_wait_auxiliary" {
 		t.Fatalf("bg wait aux: defer=%v policy=%s", defer_, policy)
 	}
+
+	const hermes = "hermes:20260922_223259_a963cf0f"
+	defer_, policy = mlxDeferPolicy(mlxClassBackground, hermes, mlxClassInteractive, hermes, 0)
+	if defer_ || policy != "same_thread" {
+		t.Fatalf("same session cooldown: defer=%v policy=%s", defer_, policy)
+	}
+	defer_, policy = mlxDeferPolicy(mlxClassBackground, hermes, mlxClassInteractive, hermes, 1)
+	if defer_ || policy != "same_thread" {
+		t.Fatalf("same session inflight: defer=%v policy=%s", defer_, policy)
+	}
 }

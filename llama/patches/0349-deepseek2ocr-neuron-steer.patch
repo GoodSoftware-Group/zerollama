@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Wed, 3 Dec 2026 08:40:00 -0800
+Subject: [PATCH] deepseek2ocr: opt the shared graph into the deepseek2 residual
+
+OCR uses the same dense lead, routed experts, and shared expert.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3167,3 +3167,4 @@
+              arch == LLM_ARCH_DFLASH ||
+-             arch == LLM_ARCH_DEEPSEEK2)) {
++             arch == LLM_ARCH_DEEPSEEK2 ||
++             arch == LLM_ARCH_DEEPSEEK2OCR)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/deepseek2.cpp b/src/models/deepseek2.cpp
+--- a/src/models/deepseek2.cpp
++++ b/src/models/deepseek2.cpp
+@@ -406,6 +406,7 @@ llama_model_deepseek2::graph::graph(const llm_graph_params & params) :
+     llm_graph_context(params) {
+     // lite variants include DeepSeek-V2-Lite, GigaChat3-10B-A1.8B
+     bool is_ocr = model.arch == LLM_ARCH_DEEPSEEK2OCR;
++    const bool neuron_steer = model.arch == LLM_ARCH_DEEPSEEK2 || is_ocr;
+ 
+     const bool is_mla = hparams.is_mla();
+ 
+@@ -634,8 +635,8 @@ llama_model_deepseek2::graph::graph(const llm_graph_params & params) :
+                 model.layers[il].ffn_down, NULL, NULL,
+                 NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
+-            // deepseek2-ocr and mistral4 reuse this graph.
+-            if (model.arch == LLM_ARCH_DEEPSEEK2) {
++            // mistral4 reuses this graph.
++            if (neuron_steer) {
+                 cur = build_neuron_residual(cur, il);
+             }
+         } else {
+@@ -654,7 +655,7 @@ llama_model_deepseek2::graph::graph(const llm_graph_params & params) :
+                 nullptr,
+                 model.layers[il].ffn_gate_up_exps,
+                 nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f,
+-                model.arch == LLM_ARCH_DEEPSEEK2);
++                neuron_steer);
+             cb(moe_out, "ffn_moe_out", il);
+ 
+             // FFN shared expert
+@@ -666,7 +667,7 @@ llama_model_deepseek2::graph::graph(const llm_graph_params & params) :
+                         model.layers[il].ffn_down_shexp, NULL, NULL,
+                         NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
+                 cb(ffn_shexp, "ffn_shexp", il);
+-                if (model.arch == LLM_ARCH_DEEPSEEK2) {
++                if (neuron_steer) {
+                     ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+                 }
+ 

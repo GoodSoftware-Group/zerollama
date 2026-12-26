@@ -1,0 +1,17 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 16:50:00 -0800
+Subject: [PATCH] modern-bert: decision-head neuron steer
+
+Add the residual after the decision-head feed-forward on modern-bert.
+The scorer stays unhooked.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/models/modern-bert.cpp b/src/models/modern-bert.cpp
+--- a/src/models/modern-bert.cpp
++++ b/src/models/modern-bert.cpp
+@@ -283,3 +283,4 @@
+                     LLM_FFN_SEQ, il);
++            cur = build_neuron_residual(cur, il);
+ 
+             inpL = ggml_add(ctx0, cur, ffn_inp);

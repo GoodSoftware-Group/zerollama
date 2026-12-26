@@ -359,7 +359,7 @@ func TestEnqueueGenerateStreamErrorIncludesCauseAndTimings(t *testing.T) {
 		TotalDuration: 1500 * time.Millisecond,
 		LoadDuration:  200 * time.Millisecond,
 	}
-	enqueueGenerateStreamErrorExtra(ch, "m", &sentDone, "runner exited", 0, extra)
+	enqueueGenerateStreamErrorExtra(nil, ch, "m", &sentDone, "runner exited", 0, extra)
 	close(ch)
 
 	var errBody gin.H

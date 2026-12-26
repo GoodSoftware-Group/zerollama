@@ -113,9 +113,20 @@ func shouldShareCacheBranch(rawKey string, class mlxSessionClass, qos mlxQoS) bo
 	return ephemeralSessionKey.MatchString(key)
 }
 
-// injectMLXSessionKey maps ephemeral/unkeyed traffic onto stable trie branches per model runner.
+// injectMLXSessionKey maps traffic that opted into a shared branch.
+// A request with no cache key stays unkeyed unless the caller named a
+// session group. A client-supplied session id is kept: folding every
+// hermes:timestamp key onto bg:<model> makes a different call the same
+// slot, and that call frees the parked prefix. Shared scope and a
+// session group still opt into one branch.
 func injectMLXSessionKey(modelKey, rawKey string, class mlxSessionClass, qos mlxQoS) string {
 	key := strings.TrimSpace(rawKey)
+	if key == "" && strings.TrimSpace(qos.SessionGroup) == "" {
+		return ""
+	}
+	if key != "" && qos.CacheScope != qosCacheScopeShared && strings.TrimSpace(qos.SessionGroup) == "" {
+		return key
+	}
 	if class == mlxClassInteractive || !shouldShareCacheBranch(key, class, qos) {
 		return key
 	}
@@ -141,12 +152,16 @@ func mlxDeferPolicy(
 	if hotKey == "" {
 		return false, "idle"
 	}
+	// The same chat must not sit out its own cooldown. A background follow-up
+	// of hermes:20260922_223259_a963cf0f waited ~90s behind the interactive
+	// stamp of the turn that just finished, the client closed, and Hermes
+	// recorded an empty reply. The runner already serializes the two turns.
+	if incomingKey != "" && incomingKey == hotKey {
+		return false, "same_thread"
+	}
 	if incomingClass == mlxClassInteractive {
 		if hotClass == mlxClassInteractive {
-			if hotKey != incomingKey {
-				return true, "interactive_different_thread"
-			}
-			return false, "interactive_same_thread"
+			return true, "interactive_different_thread"
 		}
 		if inflight > 0 {
 			return true, "interactive_wait_inflight_lower"
@@ -157,13 +172,7 @@ func mlxDeferPolicy(
 		return true, "lower_wait_interactive"
 	}
 	if incomingClass == mlxClassBackground && hotClass == mlxClassAuxiliary {
-		if hotKey == incomingKey {
-			return false, "same_branch"
-		}
 		return true, "background_wait_auxiliary"
-	}
-	if hotKey == incomingKey {
-		return false, "same_branch"
 	}
 	return true, "different_branch"
 }

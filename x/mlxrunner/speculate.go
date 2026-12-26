@@ -164,6 +164,15 @@ func (s *speculation) open(request Request, caches []cache.Cache) *speculationSe
 	if s == nil {
 		return nil
 	}
+	// The unkeyed probe's caches are a fresh slice. bind panics when the
+	// slice changes, and that panic skips the close that puts the Hermes
+	// window back. Decoding the probe plainly leaves the bound slice alone.
+	if s.r != nil && s.r.cache.probeAside {
+		return nil
+	}
+	if len(s.caches) > 0 && !slices.Equal(s.caches, caches) {
+		return nil
+	}
 	s.bind(caches)
 	promptTokens := len(request.Tokens)
 	enabled := specOpenEnabled(request)

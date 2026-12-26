@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Wed, 25 Nov 2026 00:00:00 -0800
+Subject: [PATCH] gemma3n: dense residual neuron steer before post_ffw_norm
+
+Stimulus is raw * W_down[:, n] on the FFN output so post_ffw_norm
+sees it. Altup correction and per-layer embedding run after the
+MLP residual add; they are not a second insertion point. Depends
+on dense neuron_steer from 0187 / 0191.
+---
+diff --git a/src/models/gemma3n.cpp b/src/models/gemma3n.cpp
+--- a/src/models/gemma3n.cpp
++++ b/src/models/gemma3n.cpp
+@@ -219,6 +219,9 @@
+             cur = ggml_mul(ctx0, up_proj, gate_proj);
+             cur = build_lora_mm(model.layers[il].ffn_down, cur);
+             cb(cur, "ffn_out", il);
++
++            // Dense residual steer before post_ffw_norm.
++            cur = build_neuron_residual(cur, il);
+         }
+         cur = build_norm(cur, model.layers[il].ffn_post_norm, NULL, LLM_NORM_RMS, -1);
+         cb(cur, "ffn_post_norm", il);

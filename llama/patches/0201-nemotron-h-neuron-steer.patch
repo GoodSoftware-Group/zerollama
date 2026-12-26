@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Thu, 26 Nov 2026 19:32:00 -0800
+Subject: [PATCH] nemotron-h: FFN neuron steer
+
+Dense ReLU-squared layers add build_neuron_residual on the down output
+before the residual add. MoE layers opt into the routed residual before
+the latent projection, and add the shared residual before it joins the
+routed sum. Mamba and attention layers are not addresses. The live map
+uses the Go engine.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3121,3 +3121,4 @@
+              arch == LLM_ARCH_DEEPSEEK2 || arch == LLM_ARCH_QWEN3VLMOE ||
+-             arch == LLM_ARCH_LFM2 || arch == LLM_ARCH_LFM2MOE)) {
++             arch == LLM_ARCH_LFM2 || arch == LLM_ARCH_LFM2MOE ||
++             arch == LLM_ARCH_NEMOTRON_H || arch == LLM_ARCH_NEMOTRON_H_MOE)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/nemotron-h.cpp b/src/models/nemotron-h.cpp
+--- a/src/models/nemotron-h.cpp
++++ b/src/models/nemotron-h.cpp
+@@ -299,4 +299,5 @@
+                 NULL,
+                 LLM_FFN_RELU_SQR, LLM_FFN_PAR, il);
+         cb(cur, "ffn_out", il);
++        cur = build_neuron_residual(cur, il);
+     } else {
+@@ -326,5 +327,6 @@
+                     router_logits, nullptr,
+                     model.layers[il].ffn_up_exps_s,
+                     nullptr, // no gate
+-                    model.layers[il].ffn_down_exps_s);
++                    model.layers[il].ffn_down_exps_s,
++                    nullptr, nullptr, 1e-5f, true);
+         cb(moe_out, "ffn_moe_out", il);
+@@ -341,4 +343,5 @@
+                     LLM_FFN_RELU_SQR, LLM_FFN_PAR, il);
+         cb(ffn_shexp, "ffn_shexp", il);
++        ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+ 
+         cur = ggml_add(ctx0, moe_out, ffn_shexp);

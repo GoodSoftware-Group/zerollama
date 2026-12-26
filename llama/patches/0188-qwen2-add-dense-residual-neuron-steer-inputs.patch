@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Tue, 24 Nov 2026 12:22:00 -0800
+Subject: [PATCH] qwen2: add dense residual neuron steer inputs
+
+Host fills one F32[n_embd] residual per dense Qwen2 layer after FFN.
+Depends on the neuron_steer inputs from 0187. Unsteered batches write
+zeros so graph topology stays stable.
+---
+ src/models/qwen2.cpp | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/models/qwen2.cpp b/src/models/qwen2.cpp
+index 23c9c480f..4d07b1d5a 100644
+--- a/src/models/qwen2.cpp
++++ b/src/models/qwen2.cpp
+@@ -156,6 +156,9 @@ llama_model_qwen2::graph::graph(const llm_graph_params & params) : llm_graph_con
+                 LLM_FFN_SILU, LLM_FFN_PAR, il);
+         cb(cur, "ffn_out", il);
+ 
++        // Dense residual steer: host fills neuron_res_il (zeros when unset).
++        cur = build_neuron_residual(cur, il);
++
+         cur = ggml_add(ctx0, cur, ffn_inp);
+ 
+         cur = build_cvec(cur, il);

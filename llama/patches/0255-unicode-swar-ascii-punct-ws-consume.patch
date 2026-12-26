@@ -1,0 +1,316 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 17:20:00 -0800
+Subject: [PATCH] unicode: SWAR ASCII punct and whitespace consume
+
+Punctuation and whitespace on the Qwen2, GPT-2, and Llama3 ASCII byte
+scanners were still one byte at a time. A carry-free range check (bytes
+< 128) matches the class LUT. The hasless letter mask is not used here:
+it can flag a real letter as "not a letter", and inverting that swallows
+spaces. Same opt-out as letter/digit consume: LLAMA_BPE_NO_SIMD_PRETOK.
+
+---
+diff --git a/src/unicode.cpp b/src/unicode.cpp
+index 4b53d44..6436441 100644
+--- a/src/unicode.cpp
++++ b/src/unicode.cpp
+@@ -2,8 +2,10 @@
+ #include "unicode-data.h"
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <cassert>
+ #include <cstddef>
++#include <cstdio>
+ #include <cstdlib>
+ #include <cstdint>
+ #include <cstring>
+@@ -606,6 +608,17 @@ static inline bool unicode_ascii_is_digit_byte(unsigned char b) {
+     return (b - (unsigned char) '0') < 10u;
+ }
+ 
++static inline bool unicode_ascii_is_ws_byte(unsigned char b) {
++    return b == (unsigned char) ' ' || (unsigned) (b - 9u) <= 4u;
++}
++
++// Bit 8 of the ASCII class LUT: not whitespace, letter, or digit. Every ASCII
++// codepoint has a nonzero category flag, so this matches `cls & 8`.
++static inline bool unicode_ascii_is_punct_byte(unsigned char b) {
++    return !unicode_ascii_is_ws_byte(b) && !unicode_ascii_is_letter_byte(b) &&
++           !unicode_ascii_is_digit_byte(b);
++}
++
+ // Borrow-safe SWAR (bithacks hasless/hasgreater): high bit set ⇒ lane is NOT a letter.
+ static inline uint64_t unicode_swar64_hasless(uint64_t x, uint8_t n) {
+     return (x - UINT64_C(0x0101010101010101) * n) & ~x & UINT64_C(0x8080808080808080);
+@@ -727,6 +740,185 @@ static inline void unicode_ascii_consume_digits_bytes(
+     }
+ }
+ 
++#if __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
++#error ascii SWAR punct/ws consume indexes lanes with ctz/clz and assumes little endian
++#endif
++
++// High bit set iff that byte is >= n.
++// Exact when every byte is < 128 and 1 <= n <= 128: byte + (128-n) <= 254, so the
++// add cannot carry into the next lane. The hasless/hasgreater letter mask is only
++// safe as an early-exit (it can flag a letter as "not a letter"); punct/ws must
++// not use it, or a space/letter gets swallowed into the run.
++static inline uint64_t unicode_swar64_ascii_ge(uint64_t w, uint8_t n) {
++    return (w + UINT64_C(0x0101010101010101) * (uint64_t) (128u - n)) &
++           UINT64_C(0x8080808080808080);
++}
++
++static inline uint64_t unicode_swar64_ascii_in_range(uint64_t w, uint8_t lo, uint8_t hi) {
++    return unicode_swar64_ascii_ge(w, lo) &
++           ~unicode_swar64_ascii_ge(w, (uint8_t) (hi + 1u)) &
++           UINT64_C(0x8080808080808080);
++}
++
++static inline uint64_t unicode_swar64_ascii_letter_mask(uint64_t w) {
++    const uint64_t lowered = w | UINT64_C(0x2020202020202020);
++    return unicode_swar64_ascii_in_range(lowered, (uint8_t) 'a', (uint8_t) 'z');
++}
++
++static inline uint64_t unicode_swar64_ascii_digit_mask(uint64_t w) {
++    return unicode_swar64_ascii_in_range(w, (uint8_t) '0', (uint8_t) '9');
++}
++
++static inline uint64_t unicode_swar64_ascii_ws_mask(uint64_t w) {
++    return unicode_swar64_ascii_in_range(w, 9, 13) |
++           unicode_swar64_ascii_in_range(w, (uint8_t) ' ', (uint8_t) ' ');
++}
++
++// High bit set ⇒ lane is NOT punctuation (class bit 8).
++static inline uint64_t unicode_swar64_punct_nonmask(uint64_t w) {
++    return unicode_swar64_ascii_letter_mask(w) | unicode_swar64_ascii_digit_mask(w) |
++           unicode_swar64_ascii_ws_mask(w);
++}
++
++// High bit set ⇒ lane is NOT whitespace (class bit 1).
++static inline uint64_t unicode_swar64_ws_nonmask(uint64_t w) {
++    return ~unicode_swar64_ascii_ws_mask(w) & UINT64_C(0x8080808080808080);
++}
++
++static inline uint64_t unicode_swar64_crlf_mask(uint64_t w) {
++    return unicode_swar64_ascii_in_range(w, (uint8_t) '\n', (uint8_t) '\n') |
++           unicode_swar64_ascii_in_range(w, (uint8_t) '\r', (uint8_t) '\r');
++}
++
++#if defined(__aarch64__)
++static inline bool unicode_neon16_all_punct(uint8x16_t v) {
++    const uint8x16_t lo = vorrq_u8(v, vdupq_n_u8(0x20));
++    const uint8x16_t is_let =
++            vandq_u8(vcgeq_u8(lo, vdupq_n_u8((uint8_t) 'a')), vcleq_u8(lo, vdupq_n_u8((uint8_t) 'z')));
++    const uint8x16_t is_dig =
++            vandq_u8(vcgeq_u8(v, vdupq_n_u8((uint8_t) '0')), vcleq_u8(v, vdupq_n_u8((uint8_t) '9')));
++    const uint8x16_t is_tab =
++            vandq_u8(vcgeq_u8(v, vdupq_n_u8(9)), vcleq_u8(v, vdupq_n_u8(13)));
++    const uint8x16_t is_sp = vceqq_u8(v, vdupq_n_u8((uint8_t) ' '));
++    const uint8x16_t stop = vorrq_u8(vorrq_u8(is_let, is_dig), vorrq_u8(is_tab, is_sp));
++    return vmaxvq_u8(stop) == 0;
++}
++#endif
++
++// Once per process: SWAR punct/ws bits must match the class LUT on every ASCII pair.
++static void unicode_ascii_check_punct_ws_swar(const uint8_t * cls) {
++    static std::atomic<int> done{ 0 };
++    if (done.load(std::memory_order_acquire) != 0) {
++        return;
++    }
++    for (int a = 0; a < 128; ++a) {
++        for (int b = 0; b < 128; ++b) {
++            unsigned char s[8];
++            for (int i = 0; i < 8; ++i) {
++                s[i] = (i & 1) ? (unsigned char) b : (unsigned char) a;
++            }
++            uint64_t w;
++            memcpy(&w, s, 8);
++            const uint64_t pn = unicode_swar64_punct_nonmask(w);
++            const uint64_t wn = unicode_swar64_ws_nonmask(w);
++            for (int i = 0; i < 8; ++i) {
++                const bool p_non = ((pn >> (8 * i)) & 0x80) != 0;
++                const bool w_non = ((wn >> (8 * i)) & 0x80) != 0;
++                const unsigned char c = s[i];
++                if (p_non != ((cls[c] & 8) == 0) || w_non != ((cls[c] & 1) == 0)) {
++                    fprintf(stderr, "ascii swar punct/ws mismatch byte %u\n", (unsigned) c);
++                    abort();
++                }
++            }
++        }
++    }
++    done.store(1, std::memory_order_release);
++}
++
++static inline void unicode_ascii_consume_punct_bytes(
++        const unsigned char * text, size_t & pos, size_t end, const uint8_t * cls) {
++    unicode_ascii_check_punct_ws_swar(cls);
++    if (!unicode_want_simd_pretok()) {
++        while (pos < end && (cls[text[pos]] & 8)) {
++            ++pos;
++        }
++        return;
++    }
++
++    while (pos + 8 <= end) {
++        uint64_t w;
++        memcpy(&w, text + pos, 8);
++        const uint64_t non = unicode_swar64_punct_nonmask(w);
++        if (non) {
++            pos += (size_t) (__builtin_ctzll(non) >> 3);
++            return;
++        }
++        pos += 8;
++#if defined(__aarch64__)
++        while (pos + 16 <= end) {
++            const uint8x16_t v = vld1q_u8(text + pos);
++            if (!unicode_neon16_all_punct(v)) {
++                break;
++            }
++            pos += 16;
++        }
++#endif
++    }
++    while (pos < end && unicode_ascii_is_punct_byte(text[pos])) {
++        ++pos;
++    }
++}
++
++// Whitespace run from pos. out_last_rn is the index just after the last CR/LF in
++// the run, or 0 when the run has none (Qwen/Llama `\s*[\r\n]+` vs `\s+` split).
++static inline void unicode_ascii_scan_ws_bytes(
++        const unsigned char * text, size_t pos, size_t end, const uint8_t * cls,
++        size_t & out_end, size_t & out_last_rn) {
++    unicode_ascii_check_punct_ws_swar(cls);
++    out_last_rn = 0;
++    if (!unicode_want_simd_pretok()) {
++        while (pos < end && (cls[text[pos]] & 1)) {
++            if (text[pos] == '\r' || text[pos] == '\n') {
++                out_last_rn = pos + 1;
++            }
++            ++pos;
++        }
++        out_end = pos;
++        return;
++    }
++
++    while (pos + 8 <= end) {
++        uint64_t w;
++        memcpy(&w, text + pos, 8);
++        const uint64_t non = unicode_swar64_ws_nonmask(w);
++        if (non) {
++            const unsigned npre = (unsigned) (__builtin_ctzll(non) >> 3);
++            if (npre) {
++                const uint64_t keep = (UINT64_C(1) << (8u * npre)) - UINT64_C(1);
++                const uint64_t nl = unicode_swar64_crlf_mask(w) & keep;
++                if (nl) {
++                    out_last_rn = pos + (size_t) ((63 - __builtin_clzll(nl)) >> 3) + 1;
++                }
++            }
++            pos += npre;
++            out_end = pos;
++            return;
++        }
++        const uint64_t nl = unicode_swar64_crlf_mask(w);
++        if (nl) {
++            out_last_rn = pos + (size_t) ((63 - __builtin_clzll(nl)) >> 3) + 1;
++        }
++        pos += 8;
++    }
++    while (pos < end && unicode_ascii_is_ws_byte(text[pos])) {
++        if (text[pos] == '\r' || text[pos] == '\n') {
++            out_last_rn = pos + 1;
++        }
++        ++pos;
++    }
++    out_end = pos;
++}
++
+ // WHY (0119): fill contiguous remapped words + lens (no vector<string>).
+ static void unicode_fill_blob_from_byte_offsets(
+         const std::string & text, const std::vector<size_t> & bpe_offsets, bool byte_encode,
+@@ -938,9 +1130,7 @@ static void unicode_regex_split_qwen2_ascii_bytes_seg(
+                                : (cpt == ' ' ? 0 : c);
+             if (c2 & 8) {
+                 pos += (cpt == ' ');
+-                while (pos < end && (cls[text[pos]] & 8)) {
+-                    ++pos;
+-                }
++                unicode_ascii_consume_punct_bytes(text, pos, end, cls);
+                 while (pos < end && (text[pos] == '\r' || text[pos] == '\n')) {
+                     ++pos;
+                 }
+@@ -949,15 +1139,10 @@ static void unicode_regex_split_qwen2_ascii_bytes_seg(
+             }
+         }
+ 
+-        size_t num_ws = 0;
++        size_t ws_end = pos;
+         size_t last_rn = 0;
+-        while (pos + num_ws < end && (cls[text[pos + num_ws]] & 1)) {
+-            const unsigned char w = text[pos + num_ws];
+-            if (w == '\r' || w == '\n') {
+-                last_rn = pos + num_ws + 1;
+-            }
+-            ++num_ws;
+-        }
++        unicode_ascii_scan_ws_bytes(text, pos, end, cls, ws_end, last_rn);
++        const size_t num_ws = ws_end - pos;
+ 
+         if (last_rn > 0) {
+             pos = last_rn;
+@@ -1042,17 +1227,17 @@ static void unicode_regex_split_gpt2_ascii_bytes_seg(
+         // <space>?[^\s\p{L}\p{N}]+
+         if ((c2 & 8)) {
+             pos += (cpt == ' ');
+-            while (pos < end && (cls[text[pos]] & 8)) {
+-                ++pos;
+-            }
++            unicode_ascii_consume_punct_bytes(text, pos, end, cls);
+             add_token(pos);
+             continue;
+         }
+ 
+-        size_t num_ws = 0;
+-        while (pos + num_ws < end && (cls[text[pos + num_ws]] & 1)) {
+-            ++num_ws;
+-        }
++        size_t ws_end = pos;
++        size_t last_rn = 0;
++        unicode_ascii_scan_ws_bytes(text, pos, end, cls, ws_end, last_rn);
++        const size_t num_ws = ws_end - pos;
++        // GPT-2 has no `\s*[\r\n]+` alternative, so the newline index stays unused.
++        (void) last_rn;
+         if (num_ws > 1 && pos + num_ws < end) {
+             pos += num_ws - 1;
+             add_token(pos);
+@@ -1139,9 +1324,7 @@ static void unicode_regex_split_llama3_ascii_bytes_seg(
+         const uint8_t c2 = (cpt == ' ' && pos + 1 < end) ? cls[text[pos + 1]] : (cpt == ' ' ? 0 : c);
+         if (!(c2 & (1 | 2 | 4)) && c_lead != 0) {
+             pos += (cpt == ' ');
+-            while (pos < end && (cls[text[pos]] & 8)) {
+-                ++pos;
+-            }
++            unicode_ascii_consume_punct_bytes(text, pos, end, cls);
+             while (pos < end && (text[pos] == '\r' || text[pos] == '\n')) {
+                 ++pos;
+             }
+@@ -1149,15 +1332,10 @@ static void unicode_regex_split_llama3_ascii_bytes_seg(
+             continue;
+         }
+ 
+-        size_t num_ws = 0;
++        size_t ws_end = pos;
+         size_t last_rn = 0;
+-        while (pos + num_ws < end && (cls[text[pos + num_ws]] & 1)) {
+-            const unsigned char w = text[pos + num_ws];
+-            if (w == '\r' || w == '\n') {
+-                last_rn = pos + num_ws + 1;
+-            }
+-            ++num_ws;
+-        }
++        unicode_ascii_scan_ws_bytes(text, pos, end, cls, ws_end, last_rn);
++        const size_t num_ws = ws_end - pos;
+ 
+         if (last_rn > 0) {
+             pos = last_rn;

@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 12:20:00 -0800
+Subject: [PATCH] kimi-k31: dense lead and shared neuron steer
+
+Add the residual on the dense-lead down and on the shared expert down.
+Latent routed experts and the DSA indexer stay unhooked. The live map
+is this llama.cpp graph.
+---
+diff --git a/src/models/kimi-k31.cpp b/src/models/kimi-k31.cpp
+--- a/src/models/kimi-k31.cpp
++++ b/src/models/kimi-k31.cpp
+@@ -354,3 +354,4 @@
+             cur = ggml_mul_mat(ctx0, layer.ffn_down, cur);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         } else {
+@@ -694,3 +695,4 @@
+         sh = ggml_mul_mat(ctx0, layer.ffn_down_shexp, sh);
+         cb(sh, "ffn_shexp", il);
++        sh = build_neuron_shared_residual(sh, nullptr, il);
+         moe_out = ggml_add(ctx0, moe_out, sh);

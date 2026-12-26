@@ -124,6 +124,22 @@ func Models() string {
 	return filepath.Join(home, ".ollama", "models")
 }
 
+// NeuronCatalogPath is an optional JSON catalog overlay (ZEROLLAMA_NEURON_CATALOG).
+// Empty means the overlay is off.
+func NeuronCatalogPath() string {
+	return strings.TrimSpace(Var("ZEROLLAMA_NEURON_CATALOG"))
+}
+
+// NeuronMap is the ZEROLLAMA_NEURON_MAP gate: empty/off, 1/all, or a model allowlist.
+func NeuronMap() string {
+	return strings.TrimSpace(Var("ZEROLLAMA_NEURON_MAP"))
+}
+
+// NeuronMapNeurons is ZEROLLAMA_NEURON_MAP_NEURONS (L9.N7601 list or @file).
+func NeuronMapNeurons() string {
+	return strings.TrimSpace(Var("ZEROLLAMA_NEURON_MAP_NEURONS"))
+}
+
 // KeepAlive returns the duration that models stay loaded in memory. KeepAlive can be configured via the OLLAMA_KEEP_ALIVE environment variable.
 // Negative values are treated as infinite. Zero is treated as no keep alive.
 // Default is 5 minutes.

@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Thu, 26 Nov 2026 20:26:00 -0800
+Subject: [PATCH] olmoe: routed FFN neuron steer
+
+Opt every layer into the routed residual. The weight is the softmax
+top-k score, scaled when expert_weights_scale is not 1. There is no
+shared expert. The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3020,4 +3020,4 @@
+              arch == LLM_ARCH_LFM2 || arch == LLM_ARCH_LFM2MOE ||
+              arch == LLM_ARCH_NEMOTRON_H || arch == LLM_ARCH_NEMOTRON_H_MOE ||
+-             arch == LLM_ARCH_GLM4_MOE)) {
++             arch == LLM_ARCH_GLM4_MOE || arch == LLM_ARCH_OLMOE)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/olmoe.cpp b/src/models/olmoe.cpp
+--- a/src/models/olmoe.cpp
++++ b/src/models/olmoe.cpp
+@@ -134,6 +134,7 @@
+                 n_expert, n_expert_used,
+                 LLM_FFN_SILU, false,
+                 hparams.expert_weights_scale,
+                 LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX,
+-                il);
++                il,
++                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+         cb(cur, "ffn_moe_out", il);

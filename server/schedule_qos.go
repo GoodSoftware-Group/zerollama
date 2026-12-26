@@ -94,13 +94,17 @@ func (s *Server) reserveScheduleQoS(ctx context.Context, m *Model, opts map[stri
 	}
 
 	if sessionKey == "" {
-		// No session key: MLX unkeyed traffic waits behind any hot interactive slot
-		// (preserves KV trie for agent sessions). Non-MLX runners are unaffected —
-		// they don't participate in the trie and shouldn't be delayed by MLX policy.
+		// No session key. GGUF does not share the MLX trie, so it does not
+		// wait. An unkeyed MLX call on this model (the stream:false gemma
+		// requests) used to run beside the Hermes session, take the one
+		// runner, and the kept turn then waited until the client gave up.
 		if !m.IsMLX() {
 			return func() {}, nil
 		}
-		if err := s.sched.mlxGate.waitBehindAnyInteractive(ctx, class, injectMLXSessionKey(gpuMediaModelKey, "", class, mlxQoS{})); err != nil {
+		if err := s.sched.mlxGate.waitForSlot(ctx, modelKey, "", "", class, qos); err != nil {
+			return func() {}, err
+		}
+		if err := s.sched.mlxGate.waitBehindAnyInteractive(ctx, class, ""); err != nil {
 			return func() {}, err
 		}
 		return func() {}, nil

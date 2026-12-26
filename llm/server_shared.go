@@ -303,6 +303,10 @@ type CompletionRequest struct {
 	PromptCacheKey      string `json:"prompt_cache_key,omitempty"`
 	// CacheReset forces a miss under the same PromptCacheKey for this request.
 	CacheReset bool `json:"cache_reset,omitempty"`
+	// PromptStableLen is the sent-token prefix the next turn still starts
+	// with. The generation stub after it is replaced, and a parked sliding
+	// window cannot drop that tail.
+	PromptStableLen int `json:"prompt_stable_len,omitempty"`
 	// SessionViTOverlay enables SGLang-style per-thread ViT embed pinning (see modality.SessionViTOverlayEnabled).
 	SessionViTOverlay bool                      `json:"session_vit_overlay,omitempty"`
 	Gemma4PaddedMedia Gemma4PaddedMediaSchedule `json:"gemma4_padded_media,omitempty"`
@@ -329,6 +333,13 @@ type CompletionRequest struct {
 	AspectRatio string `json:"aspect_ratio,omitempty"`
 	Steps       int32  `json:"steps,omitempty"`
 	Seed        int64  `json:"seed,omitempty"`
+
+	// NeuronResiduals and NeuronExpertResiduals are summed down-projection
+	// vectors for the legacy runner. NeuronSteerHash fingerprints the pushes
+	// so a KV slot is not reused across a different steer.
+	NeuronResiduals       map[int][]float32         `json:"neuron_residuals,omitempty"`
+	NeuronExpertResiduals map[int]map[int][]float32 `json:"neuron_expert_residuals,omitempty"`
+	NeuronSteerHash       uint64                    `json:"neuron_steer_hash,omitempty"`
 }
 
 type DoneReason int
@@ -378,7 +389,7 @@ type CompletionResponse struct {
 	Done       bool       `json:"done"`
 	// PreemptedReason explains DoneReasonPreempted (e.g. lower_wait_interactive).
 	PreemptedReason string `json:"preempted_reason,omitempty"`
-	// FinishDetails is mlx-serve loop-stop (repetition_loop); finish_reason stays length.
+	// FinishDetails is mlx-serve loop-stop (repetition_loop); finish_reason is stop.
 	FinishDetails string `json:"finish_details,omitempty"`
 	// StopSequence is the matched request stop string (Anthropic stop_sequence echo).
 	StopSequence string `json:"stop_sequence,omitempty"`

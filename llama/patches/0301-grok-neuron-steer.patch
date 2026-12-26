@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 10:35:00 -0800
+Subject: [PATCH] grok: routed and optional dense neuron steer
+
+Add the residual after the router weight on every routed down, and on
+the optional parallel dense down. The sqrt(2)/2 mix and the post-norm
+stay after those hooks. There is no shared expert. The live map is this
+llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3156,3 +3156,4 @@
+              arch == LLM_ARCH_GLM_DSA ||
+-             arch == LLM_ARCH_XING4_0)) {
++             arch == LLM_ARCH_XING4_0 ||
++             arch == LLM_ARCH_GROK)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/grok.cpp b/src/models/grok.cpp
+--- a/src/models/grok.cpp
++++ b/src/models/grok.cpp
+@@ -156,5 +156,6 @@
+                 LLM_FFN_GELU, true,
+                 hparams.expert_weights_scale,
+                 LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX,
+-                il);
++                il,
++                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+         cb(moe_out, "ffn_moe_out", il);
+@@ -167,5 +168,6 @@
+                     NULL,
+                     LLM_FFN_GELU, LLM_FFN_PAR, il);
+             cb(ffn_out, "ffn_out", il);
++            ffn_out = build_neuron_residual(ffn_out, il);
+ 
+             cur = ggml_scale(ctx0, ggml_add(ctx0, ffn_out, moe_out), std::sqrt(2) / 2);

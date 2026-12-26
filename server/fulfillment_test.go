@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ollama/ollama/api"
+	"github.com/ollama/ollama/types/model"
 )
 
 func TestParseFulfillmentModes(t *testing.T) {
@@ -54,8 +55,27 @@ func TestEnsureFulfillmentSessionKey(t *testing.T) {
 	if key != want {
 		t.Fatalf("key=%q want %q", key, want)
 	}
-	if opts["prompt_cache_key"] != want {
-		t.Fatalf("opts not injected: %v", opts["prompt_cache_key"])
+	if _, ok := opts["prompt_cache_key"]; ok {
+		t.Fatalf("gate key must not become the prompt cache key: %v", opts["prompt_cache_key"])
+	}
+}
+
+func TestFulfillmentGateKeyDoesNotReplacePromptCache(t *testing.T) {
+	m := &Model{Digest: "abc", Config: model.ConfigV2{ModelFormat: "safetensors"}}
+	opts := map[string]any{
+		"zerollama": map[string]any{
+			"fulfillment": "complete",
+		},
+	}
+	key, class, _ := scheduleSessionMeta(context.Background(), m, opts)
+	if key != "fulfill:complete:anon" {
+		t.Fatalf("gate key=%q", key)
+	}
+	if class != mlxClassInteractive {
+		t.Fatalf("class=%s", class)
+	}
+	if got := mlxSessionKey(opts); got != "" {
+		t.Fatalf("prompt cache key leaked: %q", got)
 	}
 }
 
@@ -102,6 +122,26 @@ func TestFulfillmentCompleteSameModelOnly(t *testing.T) {
 	deferNow, policy = g.shouldDeferFulfillment("model:b", "bg", mlxClassBackground)
 	if !deferNow || policy != "fulfillment_complete_lower" {
 		t.Fatalf("lower global: defer=%v policy=%s", deferNow, policy)
+	}
+}
+
+func TestSameSessionNotGloballyDeferredByItsOwnHold(t *testing.T) {
+	g := newMLXAgentGate()
+	const hermes = "hermes:20260922_223259_a963cf0f"
+	release := g.beginFulfillment("digest:gemma", hermes, fulfillmentComplete)
+	defer release()
+
+	deferNow, policy := g.shouldDeferFulfillment("", hermes, mlxClassBackground)
+	if deferNow {
+		t.Fatalf("same session global defer policy=%s", policy)
+	}
+	deferNow, policy = g.shouldDeferFulfillment("digest:gemma", hermes, mlxClassBackground)
+	if deferNow {
+		t.Fatalf("same session same model policy=%s", policy)
+	}
+	deferNow, policy = g.shouldDeferFulfillment("", "bg:digest:other", mlxClassBackground)
+	if !deferNow || policy != "fulfillment_complete_lower" {
+		t.Fatalf("other session: defer=%v policy=%s", deferNow, policy)
 	}
 }
 

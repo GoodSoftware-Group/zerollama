@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Wed, 3 Dec 2026 08:40:00 -0800
+Subject: [PATCH] llama4: dense, routed, and shared neuron steer
+
+The dense lead and the shared expert add the column. Routed experts use a
+ones weight because the sigmoid already scaled the expert input. The ones
+weight block is the one from the earlier llama4 patch.
+---
+diff --git a/src/models/llama4.cpp b/src/models/llama4.cpp
+--- a/src/models/llama4.cpp
++++ b/src/models/llama4.cpp
+@@ -199,9 +199,8 @@ llama_model_llama4::graph<iswa>::graph(const llm_graph_params & params) : llm_gr
+                     model.layers[il].ffn_down, model.layers[il].ffn_down_b, NULL,
+                     NULL,
+                     LLM_FFN_SILU, LLM_FFN_PAR, il);
+-            // Dense interleave residual steer after SwiGLU, before residual add.
+-            cur = build_neuron_residual(cur, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         } else {
+             ggml_tensor * ffn_inp_normed = build_norm(ffn_inp,
+                     model.layers[il].ffn_norm, NULL,
+@@ -218,7 +217,8 @@ llama_model_llama4::graph<iswa>::graph(const llm_graph_params & params) : llm_gr
+                     LLM_FFN_SILU, false,
+                     hparams.expert_weights_scale,
+                     LLAMA_EXPERT_GATING_FUNC_TYPE_SIGMOID,
+-                    il);
++                    il,
++                    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+ 
+             // Shared experts
+             ggml_tensor * shexp_out = build_ffn(ffn_inp_normed,
+@@ -227,9 +227,8 @@ llama_model_llama4::graph<iswa>::graph(const llm_graph_params & params) : llm_gr
+                 model.layers[il].ffn_down_shexp, NULL, NULL,
+                 NULL,
+                 LLM_FFN_SILU, LLM_FFN_PAR, il);
+-            // Shared expert: no sigmoid gate (nullptr); width equals one expert.
+-            shexp_out = build_neuron_shared_residual(shexp_out, nullptr, il);
+             cb(shexp_out, "ffn_moe_shexp", il);
++            shexp_out = build_neuron_shared_residual(shexp_out, nullptr, il);
+ 
+             cur = ggml_add(ctx0, moe_out, shexp_out);
+             cb(cur, "ffn_moe_out_merged", il);

@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 20:10:00 -0800
+Subject: [PATCH] minimax-01: routed neuron steer
+
+Add the residual after the router weight on every layer. The down width
+is feed_forward_length. There is no dense down and no shared expert.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3030,3 +3030,3 @@
+              arch == LLM_ARCH_MELLUM || arch == LLM_ARCH_BEAM ||
+-             arch == LLM_ARCH_AFMOE)) {
++             arch == LLM_ARCH_AFMOE || arch == LLM_ARCH_MINIMAX_01)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/minimax-01.cpp b/src/models/minimax-01.cpp
+--- a/src/models/minimax-01.cpp
++++ b/src/models/minimax-01.cpp
+@@ -440,5 +440,6 @@
+                 LLM_FFN_SILU, true,
+                 hparams.expert_weights_scale,
+                 LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX,
+-                il);
++                il,
++                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+         cb(cur, "ffn_moe_out", il);

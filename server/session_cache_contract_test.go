@@ -123,22 +123,37 @@ func TestWaitParentNormalizedAuxBranch(t *testing.T) {
 	g := newMLXAgentGate()
 	modelKey := "digest:m"
 	rawParent := "hermes:20260721_120000_spawn"
+	// A named session keeps its id. The child still waits: the raw id is hot.
 	gateParent := injectMLXSessionKey(modelKey, rawParent, mlxClassAuxiliary, mlxQoS{})
-	if gateParent == rawParent || !strings.HasPrefix(gateParent, "aux:") {
-		t.Fatalf("expected aux rewrite, got %q from %q", gateParent, rawParent)
+	if gateParent != rawParent {
+		t.Fatalf("named session rewritten to %q", gateParent)
 	}
 
 	release := g.begin(modelKey, gateParent, mlxClassAuxiliary, mlxQoS{})
 	defer release()
 
 	now := time.Now()
-	// Child sends the raw parent id; wait_parent must resolve to the rewritten gate key.
 	defer_, policy, blocked := g.shouldDefer(modelKey, "hermes:spawn:child", rawParent, mlxClassAuxiliary, mlxQoS{}, now)
 	if !defer_ || policy != "wait_parent" {
 		t.Fatalf("defer=%v policy=%q want wait_parent", defer_, policy)
 	}
 	if blocked != gateParent {
 		t.Fatalf("blocked_by=%q want gate key %q", blocked, gateParent)
+	}
+
+	// Shared scope still folds onto one branch, and the child that sends
+	// the raw parent id must resolve that branch.
+	sharedGate := newMLXAgentGate()
+	shared := mlxQoS{CacheScope: qosCacheScopeShared}
+	sharedParent := injectMLXSessionKey(modelKey, rawParent, mlxClassAuxiliary, shared)
+	if sharedParent == rawParent || !strings.HasPrefix(sharedParent, "aux:") {
+		t.Fatalf("shared scope parent = %q", sharedParent)
+	}
+	releaseShared := sharedGate.begin(modelKey, sharedParent, mlxClassAuxiliary, shared)
+	defer releaseShared()
+	defer_, policy, blocked = sharedGate.shouldDefer(modelKey, "hermes:spawn:child", rawParent, mlxClassAuxiliary, shared, now)
+	if !defer_ || policy != "wait_parent" || blocked != sharedParent {
+		t.Fatalf("shared parent defer=%v policy=%q blocked=%q", defer_, policy, blocked)
 	}
 }
 

@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 15:40:00 -0800
+Subject: [PATCH] dflash: DSV4 routed and shared neuron steer
+
+Steer the DSV4 and DSV4.1 routed and shared downs before the hyper-connection mix.
+The base DFlash down and the Mistral Large 4 backbone stay on the earlier hook.
+---
+diff --git a/src/models/dspark.cpp b/src/models/dspark.cpp
+--- a/src/models/dspark.cpp
++++ b/src/models/dspark.cpp
+@@ -444,3 +444,4 @@
+                 (llama_expert_gating_func_type) hparams.expert_gating_func,
+-                il);
++                il,
++                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+         cb(moe_out, "ffn_moe_out", il);
+@@ -453,3 +454,4 @@
+         cb(ffn_shexp, "ffn_shexp", il);
++        ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+ 
+         cur = ggml_add(ctx0, moe_out, ffn_shexp);
+@@ -645,3 +647,4 @@
+                 (llama_expert_gating_func_type) hparams.expert_gating_func,
+-                il);
++                il,
++                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+         cb(moe_out, "ffn_moe_out", il);
+@@ -654,3 +657,4 @@
+         cb(ffn_shexp, "ffn_shexp", il);
++        ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+ 
+         cur = ggml_add(ctx0, moe_out, ffn_shexp);
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3052,3 +3052,4 @@
+              arch == LLM_ARCH_NOMIC_BERT_MOE ||
+-             arch == LLM_ARCH_MISTRAL3)) {
++             arch == LLM_ARCH_MISTRAL3 ||
++             arch == LLM_ARCH_DFLASH)) {
+         ggml_tensor * steer_weights = weights;

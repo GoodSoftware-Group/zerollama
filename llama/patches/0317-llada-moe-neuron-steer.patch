@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 12:55:00 -0800
+Subject: [PATCH] llada-moe: routed neuron steer
+
+Opt llada-moe into the routed residual.
+Non-causal attention stays unhooked.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3161,3 +3161,4 @@
+              arch == LLM_ARCH_INKLING2 ||
+-             arch == LLM_ARCH_ZAYA1)) {
++             arch == LLM_ARCH_ZAYA1 ||
++             arch == LLM_ARCH_LLADA_MOE)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/llada-moe.cpp b/src/models/llada-moe.cpp
+--- a/src/models/llada-moe.cpp
++++ b/src/models/llada-moe.cpp
+@@ -126,3 +126,4 @@
+                 LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX,
+-                il);
++                il,
++                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+         cb(cur, "ffn_moe_out", il);

@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Thu, 26 Nov 2026 12:16:00 -0800
+Subject: [PATCH] llama4: dense, routed (ones weight), and shared residual neuron steer
+
+Record only; not vendor-applied. Live Llama 4 map uses the Go engine.
+Llama 4 applies sigmoid top-k weights BEFORE the expert FFN
+(weight_before_ffn). The existing neuron residual hook is gated by
+!weight_before_ffn, so opting LLM_ARCH_LLAMA4 into that list never runs.
+Add a second branch that calls build_neuron_moe_residual with a ones
+tensor (same shape as weights) so the residual is raw * column, not
+weight * raw * column. Dense interleave layers get build_neuron_residual
+after build_ffn. Shared expert gets build_neuron_shared_residual with
+nullptr gate (always-on shexp of width n_ff_exp).
+Depends on 0189 MoE residual helpers.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3031,6 +3031,17 @@
+         experts = build_neuron_moe_residual(experts, selected_experts, steer_weights, n_expert, il);
+         cb(experts, "ffn_moe_neuron", il);
+     }
++
++    // Llama 4: weight already applied to the expert input. Add raw * column
++    // with ones so the residual is not scaled by the sigmoid a second time.
++    if (apply_neuron_steer && weight_before_ffn && arch == LLM_ARCH_LLAMA4) {
++        ggml_tensor * ones = ggml_fill(ctx0,
++                ggml_new_tensor(ctx0, GGML_TYPE_F32, GGML_MAX_DIMS, weights->ne),
++                1.0f);
++        cb(ones, "ffn_moe_neuron_ones", il);
++        experts = build_neuron_moe_residual(experts, selected_experts, ones, n_expert, il);
++        cb(experts, "ffn_moe_neuron", il);
++    }
+ 
+     ggml_build_forward_expand(gf, experts);
+ 
+diff --git a/src/models/llama4.cpp b/src/models/llama4.cpp
+--- a/src/models/llama4.cpp
++++ b/src/models/llama4.cpp
+@@ -199,6 +199,8 @@
+                     model.layers[il].ffn_down, model.layers[il].ffn_down_b, NULL,
+                     NULL,
+                     LLM_FFN_SILU, LLM_FFN_PAR, il);
++            // Dense interleave residual steer after SwiGLU, before residual add.
++            cur = build_neuron_residual(cur, il);
+             cb(cur, "ffn_out", il);
+         } else {
+             ggml_tensor * ffn_inp_normed = build_norm(ffn_inp,
+@@ -226,6 +228,8 @@
+                 model.layers[il].ffn_down_shexp, NULL, NULL,
+                 NULL,
+                 LLM_FFN_SILU, LLM_FFN_PAR, il);
++            // Shared expert: no sigmoid gate (nullptr); width equals one expert.
++            shexp_out = build_neuron_shared_residual(shexp_out, nullptr, il);
+             cb(shexp_out, "ffn_moe_shexp", il);
+ 
+             cur = ggml_add(ctx0, moe_out, shexp_out);

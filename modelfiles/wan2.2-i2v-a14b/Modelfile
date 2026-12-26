@@ -1,0 +1,4 @@
+# Config-only Wan2.2 I2V A14B Q4 GGUF (16GB NVIDIA; DiffSynth-Engine).
+# Register: ../../scripts/video/register_wan_models.sh
+# Install: ../../scripts/video/install_wan_video.sh --profile a14b
+# Media: options.reference_image (still) + prompt.

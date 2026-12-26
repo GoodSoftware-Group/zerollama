@@ -58,6 +58,11 @@ type Batch struct {
 	// be returned.
 	Outputs ml.Tensor
 
+	// OutputIndices is the host-side index list for Outputs. After a forward
+	// slices the hidden state down to those positions, its token axis matches
+	// this slice rather than Sequences.
+	OutputIndices []int32
+
 	// Positions is the position for each Input, relative to its sequence. Equal
 	// in length to Inputs.
 	Positions []int32

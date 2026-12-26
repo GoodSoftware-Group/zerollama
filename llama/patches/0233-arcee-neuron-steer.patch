@@ -1,0 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 01:18:00 -0800
+Subject: [PATCH] arcee: dense FFN neuron steer
+
+Add the residual on the ReLU-squared down output before the residual
+add. The second ffn_out callback stays after that add. The live map is
+this llama.cpp graph.
+---
+diff --git a/src/models/arcee.cpp b/src/models/arcee.cpp
+--- a/src/models/arcee.cpp
++++ b/src/models/arcee.cpp
+@@ -115,5 +115,6 @@
+                 NULL,
+                 LLM_FFN_RELU_SQR, LLM_FFN_SEQ, il);
+         cb(cur, "ffn_out", il);
++        cur = build_neuron_residual(cur, il);
+ 
+         cur = ggml_add(ctx0, cur, ffn_inp);

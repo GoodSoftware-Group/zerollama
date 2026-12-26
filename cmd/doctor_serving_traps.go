@@ -70,11 +70,13 @@ func doctorCheckServingTraps() []doctorCheck {
 	out = append(out, doctorCheckEmptyThoughtMarkers(base, pick))
 	out = append(out, doctorCheckThinkOnContent(base, pick))
 	out = append(out, doctorCheckThinkBudgetCut(base, pick))
+	out = append(out, doctorCheckThinkBudgetRetry(base, pick))
 	out = append(out, doctorCheckJSONThinkOn(base, pick))
 	out = append(out, doctorCheckThinkPrefixSplit(base, pick))
 	out = append(out, doctorCheckToolASCIIEscape(base, pick))
 	out = append(out, doctorCheckTokenCeiling(base, pick))
 	out = append(out, doctorCheckToolCallShape(base, pick))
+	out = append(out, doctorCheckToolChoiceRelevance(base, pick))
 	out = append(out, doctorCheckToolMarkup(base, pick))
 	return out
 }

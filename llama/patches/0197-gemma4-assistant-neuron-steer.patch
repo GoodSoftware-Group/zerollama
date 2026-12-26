@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Thu, 26 Nov 2026 16:03:00 -0800
+Subject: [PATCH] gemma4-assistant: dense residual neuron steer before ffn_post_norm
+
+The assistant draft is a dense GELU stack. Add build_neuron_residual on
+the down output before ffn_post_norm. The layer out_scale multiplies the
+residual sum after that norm, so the column is shortened and then scaled
+with the rest of the block. No routed or shared expert.
+---
+diff --git a/src/models/gemma4-assistant.cpp b/src/models/gemma4-assistant.cpp
+--- a/src/models/gemma4-assistant.cpp
++++ b/src/models/gemma4-assistant.cpp
+@@ -179,6 +179,10 @@
+                 nullptr,
+                 LLM_FFN_GELU, LLM_FFN_PAR, il);
+         cb(cur, "ffn_out", il);
++
++        // Dense residual before ffn_post_norm. The layer scale multiplies the
++        // sum after that norm, so the column is shortened then scaled with it.
++        cur = build_neuron_residual(cur, il);
+ 
+         cur = build_norm(cur, model.layers[il].ffn_post_norm, nullptr, LLM_NORM_RMS, -1);
+         cb(cur, "ffn_post_norm", il);

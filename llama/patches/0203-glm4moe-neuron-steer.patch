@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Thu, 26 Nov 2026 20:04:00 -0800
+Subject: [PATCH] glm4moe: mixed FFN neuron steer
+
+Lead dense layers add the residual on the SwiGLU down. MoE layers opt
+into the routed residual (post-scale sigmoid top-k weight) and add the
+shared residual before it joins the routed sum. NextN stays out. The
+live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3019,3 +3019,4 @@
+              arch == LLM_ARCH_LFM2 || arch == LLM_ARCH_LFM2MOE ||
+-             arch == LLM_ARCH_NEMOTRON_H || arch == LLM_ARCH_NEMOTRON_H_MOE)) {
++             arch == LLM_ARCH_NEMOTRON_H || arch == LLM_ARCH_NEMOTRON_H_MOE ||
++             arch == LLM_ARCH_GLM4_MOE)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/glm4-moe.cpp b/src/models/glm4-moe.cpp
+--- a/src/models/glm4-moe.cpp
++++ b/src/models/glm4-moe.cpp
+@@ -354,4 +354,5 @@
+                     NULL,
+                     LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         } else {
+@@ -367,4 +368,5 @@
+                     hparams.expert_weights_scale,
+                     (llama_expert_gating_func_type) hparams.expert_gating_func,
+-                    il);
++                    il,
++                    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+             cb(routed_out, "ffn_moe_out", il);
+@@ -377,5 +379,6 @@
+                     LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(shared_out, "ffn_shexp_out", il);
++            shared_out = build_neuron_shared_residual(shared_out, nullptr, il);
+ 
+             // Final output: routed_output + shared_output
+             cur = ggml_add(ctx0, routed_out, shared_out);

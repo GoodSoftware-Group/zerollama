@@ -1,0 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 13:27:00 -0800
+Subject: [PATCH] ernie4_5: dense FFN neuron steer
+
+Add the residual on the SwiGLU down output before the residual add.
+RMS ffn_norm runs before the feed-forward. The MoE sibling graph is
+unchanged. The live map is this llama.cpp graph.
+---
+diff --git a/src/models/ernie4-5.cpp b/src/models/ernie4-5.cpp
+--- a/src/models/ernie4-5.cpp
++++ b/src/models/ernie4-5.cpp
+@@ -135,5 +135,6 @@
+                     model.layers[il].ffn_down, NULL, NULL,
+                     NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         }
+         cur = ggml_add(ctx0, cur, ffn_inp);

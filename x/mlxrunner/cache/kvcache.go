@@ -415,3 +415,43 @@ func (c *KVCache) Free() {
 }
 
 func (c *KVCache) Offset() int { return c.offset }
+
+// ExportPark copies the live prefix. The caller is about to kill the process.
+func (c *KVCache) ExportPark() (k, v *mlx.Array, offset int, ok bool) {
+	if c == nil || c.offset <= 0 {
+		return nil, nil, 0, false
+	}
+	st := c.State()
+	if len(st) < 2 || st[0] == nil || st[1] == nil {
+		return nil, nil, 0, false
+	}
+	return mlx.Contiguous(st[0], false), mlx.Contiguous(st[1], false), c.offset, true
+}
+
+// InstallPark loads a prefix saved by ExportPark into an empty cache.
+func (c *KVCache) InstallPark(k, v *mlx.Array, offset int) bool {
+	if c == nil || k == nil || v == nil || offset <= 0 || k.Dim(2) < offset || v.Dim(2) < offset {
+		return false
+	}
+	if k.Dim(2) != offset {
+		k = k.Slice(mlx.Slice(), mlx.Slice(), mlx.Slice(0, offset), mlx.Slice())
+		v = v.Slice(mlx.Slice(), mlx.Slice(), mlx.Slice(0, offset), mlx.Slice())
+	}
+	c.appendKV(k, v)
+	if c.offset != offset {
+		return false
+	}
+	// Realize the copy before the caller frees the safetensors source.
+	if c.quant.IsAffine() {
+		if !c.affine.initialized() {
+			return false
+		}
+		mlx.Eval(c.affine.all()...)
+		return true
+	}
+	if c.keys == nil || c.values == nil {
+		return false
+	}
+	mlx.Eval(c.keys, c.values)
+	return true
+}

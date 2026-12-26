@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Wed, 3 Dec 2026 08:40:00 -0800
+Subject: [PATCH] qwen3: dense neuron steer
+
+Add the residual after the dense down. vllm-decision2 reuses this backbone
+and stays off until its own patch. The scoring head stays unhooked.
+---
+diff --git a/src/models/qwen3.cpp b/src/models/qwen3.cpp
+--- a/src/models/qwen3.cpp
++++ b/src/models/qwen3.cpp
+@@ -137,6 +137,10 @@ ggml_tensor * llama_model_qwen3::graph::build_backbone() {
+                 NULL,
+                 LLM_FFN_SILU, LLM_FFN_PAR, il);
+         cb(cur, "ffn_out", il);
++        // vllm-decision2 reuses this backbone. Its scoring head stays unhooked.
++        if (model.arch == LLM_ARCH_QWEN3) {
++            cur = build_neuron_residual(cur, il);
++        }
+ 
+         cur = ggml_add(ctx0, cur, ffn_inp);
+ 

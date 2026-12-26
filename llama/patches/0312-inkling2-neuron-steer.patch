@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 12:25:00 -0800
+Subject: [PATCH] inkling2: routed neuron steer
+
+Add the residual after the sigmoid router weight on the routed down.
+The post-conv stays after that column. The block mix stays unhooked.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3159,3 +3159,4 @@
+              arch == LLM_ARCH_KOLIBRI1 ||
+-             arch == LLM_ARCH_GROVEMOE)) {
++             arch == LLM_ARCH_GROVEMOE ||
++             arch == LLM_ARCH_INKLING2)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/inkling2.cpp b/src/models/inkling2.cpp
+--- a/src/models/inkling2.cpp
++++ b/src/models/inkling2.cpp
+@@ -373,4 +373,5 @@
+                 il,
+                 nullptr,
+-                layer.ffn_gate_up_exps);
++                layer.ffn_gate_up_exps,
++                nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+ 

@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Wed, 25 Nov 2026 23:30:00 -0800
+Subject: [PATCH] deepseek2: dense-lead, routed, and shared residual neuron steer
+
+Record only; not vendor-applied. Live DeepSeek2 map uses the Go engine.
+build_moe_ffn already scales weights by expert_weights_scale before the
+neuron hook. Opt LLM_ARCH_DEEPSEEK2 into that list. Dense-lead layers
+get build_neuron_residual after build_ffn. Shared expert gets
+build_neuron_shared_residual with nullptr gate (always-on fused shexp).
+Depends on 0189 MoE residual helpers and 0192 GEMMA4 opt-in context.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3016,8 +3016,9 @@
+     if (apply_neuron_steer && !weight_before_ffn &&
+             (arch == LLM_ARCH_LLAMA || arch == LLM_ARCH_QWEN2MOE ||
+              arch == LLM_ARCH_QWEN3MOE || arch == LLM_ARCH_QWEN35MOE ||
+-             arch == LLM_ARCH_QWEN3NEXT || arch == LLM_ARCH_OPENAI_MOE ||
+-             arch == LLM_ARCH_GEMMA4)) {
++             arch == LLM_ARCH_QWEN3NEXT || arch == LLM_ARCH_OPENAI_MOE ||
++             arch == LLM_ARCH_GEMMA4 ||
++             arch == LLM_ARCH_DEEPSEEK2)) {
+         ggml_tensor * steer_weights = weights;
+         // Gemma 4 applies ffn_down_exps.scale inside build_lora_mm_id before
+         // experts *= weights. The residual must use scale_e * w_e.
+diff --git a/src/models/deepseek2.cpp b/src/models/deepseek2.cpp
+--- a/src/models/deepseek2.cpp
++++ b/src/models/deepseek2.cpp
+@@ -630,10 +630,12 @@
+         if ((uint32_t) il < hparams.n_layer_dense_lead) {
+             cur = build_ffn(cur,
+                 model.layers[il].ffn_up, NULL, NULL,
+                 model.layers[il].ffn_gate, NULL, NULL,
+                 model.layers[il].ffn_down, NULL, NULL,
+                 NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
++            // Dense-lead residual steer after SwiGLU, before residual add.
++            cur = build_neuron_residual(cur, il);
+             cb(cur, "ffn_out", il);
+         } else {
+             // MoE branch
+             ggml_tensor * moe_out = build_moe_ffn(cur,
+@@ -660,6 +662,8 @@
+                         model.layers[il].ffn_down_shexp, NULL, NULL,
+                         NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
+                 cb(ffn_shexp, "ffn_shexp", il);
++                // Fused shared expert: no sigmoid gate (nullptr).
++                ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+ 
+                 cur = ggml_add(ctx0, moe_out, ffn_shexp);
+                 cb(cur, "ffn_out", il);

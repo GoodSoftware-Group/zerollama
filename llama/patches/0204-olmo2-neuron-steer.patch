@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Thu, 26 Nov 2026 20:19:00 -0800
+Subject: [PATCH] olmo2: dense FFN neuron steer
+
+Add the residual on the SwiGLU down output before ffn_post_norm. Sliding
+window attention is not an address. The live map is this llama.cpp graph.
+---
+diff --git a/src/models/olmo2.cpp b/src/models/olmo2.cpp
+--- a/src/models/olmo2.cpp
++++ b/src/models/olmo2.cpp
+@@ -157,6 +157,8 @@
+                 NULL,
+                 LLM_FFN_SILU, LLM_FFN_PAR, il);
+         cb(cur, "ffn_out", il);
++        // Column before ffn_post_norm. Dose 1 is the offset before that norm.
++        cur = build_neuron_residual(cur, il);
+ 
+         cur = build_norm(cur,
+                 model.layers[il].ffn_post_norm, NULL,

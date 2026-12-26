@@ -1,0 +1,16 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Wed, 3 Dec 2026 08:40:00 -0800
+Subject: [PATCH] granite: routed neuron steer
+
+Expert files already pass the steer flag. The arch list applies the residual.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3170,3 +3170,4 @@
+              arch == LLM_ARCH_MISTRAL4 ||
+-             arch == LLM_ARCH_MINICPM)) {
++             arch == LLM_ARCH_MINICPM ||
++             arch == LLM_ARCH_GRANITE)) {
+         ggml_tensor * steer_weights = weights;

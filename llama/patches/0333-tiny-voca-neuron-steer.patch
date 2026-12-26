@@ -1,0 +1,17 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 15:25:00 -0800
+Subject: [PATCH] tiny-voca: dense neuron steer
+
+Add the residual after the feed-forward on tiny-voca.
+The depthwise conv stays before the up projection.
+The live map is this llama.cpp graph.
+---
+diff --git a/src/models/tiny-voca.cpp b/src/models/tiny-voca.cpp
+--- a/src/models/tiny-voca.cpp
++++ b/src/models/tiny-voca.cpp
+@@ -151,3 +151,4 @@
+         cb(cur, "ffn_out", il);
++        cur = build_neuron_residual(cur, il);
+ 
+         cur = ggml_add(ctx0, cur, ffn_inp);

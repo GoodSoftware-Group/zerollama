@@ -151,6 +151,10 @@ func (g *mlxAgentGate) beginLocked(modelKey, sessionKey string, class mlxSession
 	if g.slots[modelKey] == nil {
 		g.slots[modelKey] = &mlxSessionSlot{}
 	}
+	// A keyed turn owns the runner. An unkeyed prefill that already started
+	// is the 60s gemma call sitting on the MLX thread; cancel it so this
+	// session resumes instead of waiting out that client.
+	g.cancelSessionLocked(modelKey, mlxUnkeyedPreemptKey, "keyed_session")
 	g.upsertKeyHotLocked(modelKey, sessionKey, class, qos, now, +1)
 	g.refreshPrimaryFromKeyHotLocked(modelKey, now)
 }
@@ -480,9 +484,16 @@ func (g *mlxAgentGate) end(modelKey, sessionKey string) {
 }
 
 // bindPreemptCancel stores a one-shot cancel for soft mid-stream preempt (M15f).
+// mlxUnkeyedPreemptKey is the gate entry for a completion that has no
+// prompt cache key. It is not a session and must not become the hot slot.
+const mlxUnkeyedPreemptKey = "\x00unkeyed"
+
 func (g *mlxAgentGate) bindPreemptCancel(modelKey, sessionKey string, cancel context.CancelFunc) {
-	if g == nil || modelKey == "" || sessionKey == "" || cancel == nil {
+	if g == nil || modelKey == "" || cancel == nil {
 		return
+	}
+	if strings.TrimSpace(sessionKey) == "" {
+		sessionKey = mlxUnkeyedPreemptKey
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()

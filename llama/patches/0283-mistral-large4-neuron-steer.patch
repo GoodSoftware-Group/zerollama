@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 21:17:00 -0800
+Subject: [PATCH] mistral-large4: dense, routed, and shared neuron steer
+
+Add the residual on a dense lead down, after the router weight on a routed
+layer, and on the ungated shared down. The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3143,3 +3143,4 @@
+              arch == LLM_ARCH_DOTS3NOTE ||
+-             arch == LLM_ARCH_MINIMAX_M3)) {
++             arch == LLM_ARCH_MINIMAX_M3 ||
++             arch == LLM_ARCH_MISTRAL_LARGE4)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/mistral-large4.cpp b/src/models/mistral-large4.cpp
+--- a/src/models/mistral-large4.cpp
++++ b/src/models/mistral-large4.cpp
+@@ -445,3 +445,4 @@
+                 NULL, LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         } else {
+@@ -462,4 +463,5 @@
+                 layer.ffn_up_exps_s,
+                 layer.ffn_gate_exps_s,
+-                layer.ffn_down_exps_s);
++                layer.ffn_down_exps_s,
++                nullptr, nullptr, 1e-5f, true);
+             cb(moe_out, "ffn_moe_out", il);
+@@ -472,3 +472,4 @@
+             cb(ffn_shexp, "ffn_shexp", il);
++            ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+ 
+             cur = ggml_add(ctx0, moe_out, ffn_shexp);

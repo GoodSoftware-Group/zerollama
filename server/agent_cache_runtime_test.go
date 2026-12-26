@@ -160,3 +160,61 @@ func TestReserveScheduleQoSClaimsBeforeRunnerWait(t *testing.T) {
 		t.Fatal("gate should show primary inflight during reserved slot")
 	}
 }
+
+func TestTimestampedHermesSessionKeepsItsKey(t *testing.T) {
+	s := &Server{sched: InitScheduler(context.Background())}
+	m := &Model{Digest: "mlx1", Config: model.ConfigV2{ModelFormat: "safetensors"}}
+	kept := map[string]any{
+		"prompt_cache_key": "hermes:20260922_223259_a963cf0f",
+		"zerollama":        map[string]any{"qos_class": "background"},
+	}
+	release, err := s.reserveScheduleQoS(context.Background(), m, kept)
+	if err != nil {
+		t.Fatalf("reserve kept session: %v", err)
+	}
+	defer release()
+	if kept["prompt_cache_key"] != "hermes:20260922_223259_a963cf0f" {
+		t.Fatalf("runner key overwritten: %v", kept["prompt_cache_key"])
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err = s.reserveScheduleQoS(ctx, m, map[string]any{
+		"prompt_cache_key": "hermes:20260922_999999_other",
+		"zerollama":        map[string]any{"qos_class": "background"},
+	})
+	if err == nil {
+		t.Fatal("different hermes session took the runner")
+	}
+	if time.Since(start) < 150*time.Millisecond {
+		t.Fatal("different hermes session did not wait")
+	}
+}
+
+func TestUnkeyedMLXWaitsBehindKeyedSession(t *testing.T) {
+	s := &Server{sched: InitScheduler(context.Background())}
+	m := &Model{Digest: "mlx1", Config: model.ConfigV2{ModelFormat: "safetensors"}}
+	release, err := s.reserveScheduleQoS(context.Background(), m, map[string]any{
+		"prompt_cache_key": "hermes:20260922_223259_a963cf0f",
+		"zerollama":        map[string]any{"qos_class": "background"},
+	})
+	if err != nil {
+		t.Fatalf("reserve hermes: %v", err)
+	}
+	defer release()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err = s.reserveScheduleQoS(ctx, m, map[string]any{
+		"zerollama": map[string]any{"qos_class": "background"},
+	})
+	waited := time.Since(start)
+	if err == nil {
+		t.Fatal("unkeyed gemma call took the runner while the Hermes session was hot")
+	}
+	if waited < 150*time.Millisecond {
+		t.Fatalf("unkeyed call did not wait, waited %v", waited)
+	}
+}

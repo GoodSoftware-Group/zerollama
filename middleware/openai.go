@@ -115,6 +115,36 @@ type EmbedWriter struct {
 	encodingFormat string
 }
 
+// writeStreamLoadError turns an NDJSON {"error":"..."} line into an OpenAI
+// error frame. A load failure (HOLD_GPU, jetsam) must not look like an empty
+// assistant message: streaming already committed HTTP 200 for keepalives.
+func writeStreamLoadError(w http.ResponseWriter, base *BaseWriter, data []byte, stream bool) (bool, int, error) {
+	var errBody struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(data, &errBody); err != nil || strings.TrimSpace(errBody.Error) == "" {
+		return false, 0, nil
+	}
+	if stream {
+		w.Header().Set("Content-Type", "text/event-stream")
+		payload := map[string]any{
+			"error": map[string]any{
+				"message": errBody.Error,
+				"type":    "server_error",
+			},
+		}
+		if err := writeSSEData(w, payload); err != nil {
+			return true, 0, err
+		}
+		if _, err := w.Write([]byte("data: [DONE]\n\n")); err != nil {
+			return true, 0, err
+		}
+		return true, len(data), nil
+	}
+	n, err := base.writeError(data)
+	return true, n, err
+}
+
 func writeSSEData(w http.ResponseWriter, payload any) error {
 	d, err := json.Marshal(payload)
 	if err != nil {
@@ -148,27 +178,8 @@ func (w *BaseWriter) writeError(data []byte) (int, error) {
 func (w *ChatWriter) writeResponse(data []byte) (int, error) {
 	// NDJSON {"error":"..."} after keepalives (HTTP 200 already written): surface as
 	// OpenAI error SSE instead of failing unmarshal / empty completion.
-	var errBody struct {
-		Error string `json:"error"`
-	}
-	if err := json.Unmarshal(data, &errBody); err == nil && strings.TrimSpace(errBody.Error) != "" {
-		if w.stream {
-			w.ResponseWriter.Header().Set("Content-Type", "text/event-stream")
-			payload := map[string]any{
-				"error": map[string]any{
-					"message": errBody.Error,
-					"type":    "server_error",
-				},
-			}
-			if err := writeSSEData(w.ResponseWriter, payload); err != nil {
-				return 0, err
-			}
-			if _, err := w.ResponseWriter.Write([]byte("data: [DONE]\n\n")); err != nil {
-				return 0, err
-			}
-			return len(data), nil
-		}
-		return w.writeError(data)
+	if handled, n, err := writeStreamLoadError(w.ResponseWriter, &w.BaseWriter, data, w.stream); handled {
+		return n, err
 	}
 
 	var chatResponse api.ChatResponse
@@ -264,6 +275,10 @@ func (w *ChatWriter) Write(data []byte) (int, error) {
 }
 
 func (w *CompleteWriter) writeResponse(data []byte) (int, error) {
+	if handled, n, err := writeStreamLoadError(w.ResponseWriter, &w.BaseWriter, data, w.stream); handled {
+		return n, err
+	}
+
 	var generateResponse api.GenerateResponse
 	err := json.Unmarshal(data, &generateResponse)
 	if err != nil {

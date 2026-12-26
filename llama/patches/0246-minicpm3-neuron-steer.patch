@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 13:56:00 -0800
+Subject: [PATCH] minicpm3: dense FFN neuron steer
+
+Add the residual on the SwiGLU down output before the residual scale.
+RMS ffn_norm runs before the feed-forward. The live map is this
+llama.cpp graph.
+---
+diff --git a/src/models/minicpm3.cpp b/src/models/minicpm3.cpp
+--- a/src/models/minicpm3.cpp
++++ b/src/models/minicpm3.cpp
+@@ -205,6 +205,7 @@
+                     NULL,
+                     LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(cur, "ffn_out", il);
++            cur = build_neuron_residual(cur, il);
+         }
+         // scale the hidden states for residual connection
+         cur = ggml_scale(ctx0, cur, scale_res);

@@ -1,0 +1,18 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Thu, 26 Nov 2026 20:49:00 -0800
+Subject: [PATCH] phi2: dense FFN neuron steer
+
+Add the residual on the GELU down output before it joins the layer
+input and the attention output. The live map is this llama.cpp graph.
+---
+diff --git a/src/models/phi2.cpp b/src/models/phi2.cpp
+--- a/src/models/phi2.cpp
++++ b/src/models/phi2.cpp
+@@ -103,4 +103,6 @@
+                     NULL,
+                     LLM_FFN_GELU, LLM_FFN_SEQ, il);
+             cb(ffn_output, "ffn_out", il);
++            // Column before the parallel residual (layer input + attention + FFN).
++            ffn_output = build_neuron_residual(ffn_output, il);
+         }

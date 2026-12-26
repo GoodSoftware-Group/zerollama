@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 16:53:00 -0800
+Subject: [PATCH] bailingmoe: routed and fused shared neuron steer
+
+Add the routed residual after the router weight, and the shared residual
+on the fused shared down before it joins that sum. The live map is this
+llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3022,5 +3022,5 @@
+              arch == LLM_ARCH_NEMOTRON_H || arch == LLM_ARCH_NEMOTRON_H_MOE ||
+              arch == LLM_ARCH_GLM4_MOE || arch == LLM_ARCH_OLMOE ||
+              arch == LLM_ARCH_PHIMOE || arch == LLM_ARCH_EXAONE_MOE ||
+-             arch == LLM_ARCH_HUNYUAN_MOE)) {
++             arch == LLM_ARCH_HUNYUAN_MOE || arch == LLM_ARCH_BAILINGMOE)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/bailingmoe.cpp b/src/models/bailingmoe.cpp
+--- a/src/models/bailingmoe.cpp
++++ b/src/models/bailingmoe.cpp
+@@ -123,5 +123,6 @@
+                     LLM_FFN_SILU, hparams.expert_weights_norm,
+                     hparams.expert_weights_scale,
+                     LLAMA_EXPERT_GATING_FUNC_TYPE_SOFTMAX,
+-                    il);
++                    il,
++                    nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, 1e-5f, true);
+         cb(moe_out, "ffn_moe_out", il);
+@@ -136,4 +137,5 @@
+                     LLM_FFN_SILU, LLM_FFN_PAR, il);
+             cb(ffn_shexp, "ffn_shexp", il);
++            ffn_shexp = build_neuron_shared_residual(ffn_shexp, nullptr, il);
+ 
+             cur = ggml_add(ctx0, moe_out, ffn_shexp);

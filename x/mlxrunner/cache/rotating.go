@@ -384,6 +384,106 @@ func (c *RotatingKVCache) Free() {
 
 func (c *RotatingKVCache) Offset() int { return c.offset }
 
+// linearize rewrites a wrapped ring into oldest-first order so State is the
+// logical window. A buffer that has not wrapped is left alone.
+func (c *RotatingKVCache) linearize() {
+	if c == nil || c.idx <= 0 {
+		return
+	}
+	c.copyOutLazySnapshots()
+	if c.quant.IsAffine() && c.affine.initialized() {
+		capN := c.affine.seqCap()
+		if capN == 0 || c.idx >= capN {
+			return
+		}
+		tail := c.affine.sliceSeq(c.idx, capN)
+		head := c.affine.sliceSeq(0, c.idx)
+		merged := affineBuffers{
+			kq:      tail.kq.Concatenate(2, head.kq),
+			kScales: tail.kScales.Concatenate(2, head.kScales),
+			kBiases: tail.kBiases.Concatenate(2, head.kBiases),
+			vq:      tail.vq.Concatenate(2, head.vq),
+			vScales: tail.vScales.Concatenate(2, head.vScales),
+			vBiases: tail.vBiases.Concatenate(2, head.vBiases),
+		}
+		mlx.Eval(merged.all()...)
+		c.affine.unpin()
+		c.affine = merged
+		c.affine.pin()
+		c.idx = c.affine.seqCap()
+		return
+	}
+	if c.keys == nil || c.idx >= c.keys.Dim(2) {
+		return
+	}
+	tailK := c.keys.Slice(mlx.Slice(), mlx.Slice(), mlx.Slice(c.idx, c.keys.Dim(2)), mlx.Slice())
+	tailV := c.values.Slice(mlx.Slice(), mlx.Slice(), mlx.Slice(c.idx, c.values.Dim(2)), mlx.Slice())
+	headK := c.keys.Slice(mlx.Slice(), mlx.Slice(), mlx.Slice(0, c.idx), mlx.Slice())
+	headV := c.values.Slice(mlx.Slice(), mlx.Slice(), mlx.Slice(0, c.idx), mlx.Slice())
+	newK := mlx.Contiguous(tailK.Concatenate(2, headK), false)
+	newV := mlx.Contiguous(tailV.Concatenate(2, headV), false)
+	mlx.Eval(newK, newV)
+	c.replaceBuffer(newK, newV)
+	c.idx = c.keys.Dim(2)
+}
+
+// ExportPark copies the logical window. offset is the absolute token position.
+// A prefill chunk leaves the buffer longer than the window (oldest tokens
+// still sitting in front of the live window). Saving that prefix makes the
+// park file larger than the disk budget and, on reload, the next chunk trims
+// the wrong end. Keep the trailing window.
+func (c *RotatingKVCache) ExportPark() (k, v *mlx.Array, offset, idx int, ok bool) {
+	if c == nil || c.offset <= 0 || !c.live() {
+		return nil, nil, 0, 0, false
+	}
+	c.linearize()
+	st := c.State()
+	if len(st) < 2 || st[0] == nil || st[1] == nil {
+		return nil, nil, 0, 0, false
+	}
+	k, v = st[0], st[1]
+	seq := k.Dim(2)
+	keep := seq
+	if c.maxSize > 0 && keep > c.maxSize {
+		keep = c.maxSize
+	}
+	if seq > keep {
+		k = k.Slice(mlx.Slice(), mlx.Slice(), mlx.Slice(seq-keep, seq), mlx.Slice())
+		v = v.Slice(mlx.Slice(), mlx.Slice(), mlx.Slice(seq-keep, seq), mlx.Slice())
+	}
+	return mlx.Contiguous(k, false), mlx.Contiguous(v, false), c.offset, keep, true
+}
+
+// InstallPark loads a window saved by ExportPark. offset is absolute, not the
+// window length.
+func (c *RotatingKVCache) InstallPark(k, v *mlx.Array, offset, idx int) bool {
+	if c == nil || k == nil || v == nil || offset <= 0 || k.Dim(2) <= 0 {
+		return false
+	}
+	k = mlx.Contiguous(k, false)
+	v = mlx.Contiguous(v, false)
+	mlx.Eval(k, v)
+	seq := k.Dim(2)
+	c.replaceBuffer(k, v)
+	c.offset = offset
+	if c.quant.IsAffine() {
+		if !c.affine.initialized() {
+			return false
+		}
+		c.idx = c.affine.seqCap()
+		mlx.Eval(c.affine.all()...)
+	} else if idx > 0 && idx <= seq {
+		c.idx = idx
+		mlx.Eval(c.keys, c.values)
+	} else if c.keys != nil {
+		c.idx = c.keys.Dim(2)
+		mlx.Eval(c.keys, c.values)
+	} else {
+		return false
+	}
+	return c.offset == offset
+}
+
 // RingWriteIndex is the next write slot in the ring (after the last Update).
 // When idx % K == 0 the buffer is oldest-first; otherwise slot 0 is not the
 // oldest token. Flash CSA/HCA concat+mask assumes oldest-first raw keys.

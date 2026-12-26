@@ -81,6 +81,7 @@ func (r *Runner) Prepare(request *Request) (err error) {
 	if len(tokens) > maxPrompt {
 		dropped := len(tokens) - maxPrompt
 		tokens = tokens[dropped:]
+		request.PromptStableLen = shiftPromptStableLen(request.PromptStableLen, dropped, len(tokens))
 		slog.Warn("mlx prepare tail-truncated prompt to fit context",
 			"dropped_tokens", dropped,
 			"kept_tokens", len(tokens),
@@ -105,6 +106,20 @@ func (r *Runner) Prepare(request *Request) (err error) {
 	return nil
 }
 
+// shiftPromptStableLen keeps the stable boundary on the tokens that remain
+// after Prepare drops the head of an overlong prompt. The boundary is an
+// index into the original ids. Past the kept slice it no longer names a
+// prefix of what will be prefilled.
+func shiftPromptStableLen(stable, dropped, kept int) int {
+	if stable <= 0 || dropped <= 0 {
+		return stable
+	}
+	if stable <= dropped || stable-dropped >= kept {
+		return 0
+	}
+	return stable - dropped
+}
+
 // The runner serializes requests today so we just use a fixed slot ID.
 const pipelineSlot = 0
 
@@ -118,6 +133,12 @@ func skipCleanupOnPanic(cleanup func()) {
 }
 
 func (r *Runner) TextGenerationPipeline(ctx context.Context, request Request) error {
+	// A retry that already gave up is still queued behind the park of the
+	// request it replaced. begin() would free the prefix that park just
+	// wrote, and every later attempt prefills from token 0 until it times out.
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	mlx.ResetPeakMemory()
 
 	defer skipCleanupOnPanic(func() {
@@ -137,6 +158,23 @@ func (r *Runner) TextGenerationPipeline(ctx context.Context, request Request) er
 	inputs := request.Tokens
 
 	session := r.cache.begin(r.Model, inputs, request.PromptCacheKey, request.CacheReset)
+	// Name this prompt before prefill. A checkpoint during the prompt has to
+	// store these tokens. close() sets the same inputs again at the end.
+	// An unkeyed request must not publish under the previous session's key.
+	// The 60s gemma calls with no prompt_cache_key would otherwise replace
+	// the Hermes park, and the next load cold-prefills all 65975 tokens.
+	r.cache.unkeyedRequest = strings.TrimSpace(request.PromptCacheKey) == ""
+	if key := strings.TrimSpace(request.PromptCacheKey); key != "" && !request.CacheReset {
+		r.cache.lastPromptCacheKey = key
+		r.cache.lastSessionInputs = append([]int32(nil), inputs...)
+		r.cache.promptStableLen = stableLenForPark(request.PromptStableLen, inputs, r.cachedGenStubTails())
+	}
+	// Park after the function returns, including when prefill or decode
+	// returns early because the client gave up. Otherwise the retry
+	// cold-prefills the prefix this request already computed. Done is sent
+	// before this runs: quantizing the session on the MLX thread keeps the
+	// socket silent, and Hermes closes that silence as an empty reply.
+	defer skipCleanupOnPanic(func() { r.parkBeforeDone(session) })
 	defer skipCleanupOnPanic(session.close)
 	caches := session.caches
 
@@ -264,13 +302,23 @@ func (r *Runner) prefill(ctx context.Context, request Request, session *cacheSes
 		mlx.Eval(state...)
 	}
 
-	session.schedulePrefillSnapshots(buildTriePrefillSnapshotOffsets(cfg, len(inputs), request.PromptCacheKey, modelSlidingWindow(r.Model)))
+	session.schedulePrefillSnapshots(withStablePrefixSnapshot(
+		buildTriePrefillSnapshotOffsets(cfg, len(inputs), request.PromptCacheKey, modelSlidingWindow(r.Model)),
+		r.cache.promptStableLen,
+		len(inputs),
+	))
 
 	total, processed := len(tokens), 0
 	position := len(inputs) - len(tokens)
 	chunkIdx := 0
 	for body := prefillBodyLen(total - processed); body > 0; body = prefillBodyLen(total - processed) {
 		if err := ctx.Err(); err != nil {
+			// The chunk that just finished already wrote its prefix, before
+			// the progress send. Write it again before settle. Settle can
+			// move one drafter layer, and a rewind that then disagrees
+			// returns without a file. The exit park finds this file and
+			// does not quantize again.
+			r.checkpointLiveKV()
 			// Settle the drafter with the next prompt token so the caches
 			// rest level with the recorded keys and a retry resumes exactly
 			// where this prefill stopped.
@@ -329,8 +377,15 @@ func (r *Runner) prefill(ctx context.Context, request Request, session *cacheSes
 			tClear = time.Since(tClearStart)
 		}
 
-		emitPrefillProgress(ctx, request.Responses, processed, total)
-		slog.Info("Prompt processing progress", "processed", processed, "total", total)
+		// Save this chunk before telling the client. The status send used to
+		// run first, and a handler stuck writing to a client that had
+		// already left never returned. The thread sat in that send, the
+		// checkpoint did not run, and the retry prefilled from token 0.
+		r.checkpointLiveKV()
+		if ctx.Err() == nil {
+			emitPrefillProgress(ctx, request.Responses, processed, total)
+			slog.Info("Prompt processing progress", "processed", processed, "total", total)
+		}
 		logutil.TraceContext(ctx, "mlx prompt forward", "processed", processed, "total", total, "tokens", n, "memory", mlx.Memory{})
 		slog.Debug("mlx prefill chunk",
 			"chunk", chunkIdx,
@@ -341,6 +396,17 @@ func (r *Runner) prefill(ctx context.Context, request Request, session *cacheSes
 			"clear_ms", tClear.Milliseconds(),
 			"memory", mlx.Memory{},
 		)
+	}
+
+	if err := ctx.Err(); err != nil {
+		// The chunk already saved its prefix. Save again in case this
+		// is the last body and the loop will not iterate: the offset
+		// can sit inside the generation stub, and the exit park has to
+		// rewind onto a snapshot this chunk captured. Returning here
+		// skips decode prime. That forward adds a token the retry does
+		// not replay, and the reload then cold-prefills the session.
+		r.checkpointLiveKV()
+		return nil, 0, 0, err
 	}
 
 	// Settle before attaching: snapshots attach only at offsets every cache
@@ -499,6 +565,7 @@ func (r *Runner) decode(ctx context.Context, request Request, session *cacheSess
 			generated++
 			if generationShouldStop(session.outputs) {
 				logLoopStop(session.outputs)
+				final.DoneReason = loopStopDoneReason()
 				final.FinishDetails = finishDetailsRepetitionLoop
 				done = true
 				stream = i + 1
@@ -557,11 +624,30 @@ func (r *Runner) decode(ctx context.Context, request Request, session *cacheSess
 	if r.spec != nil && r.spec.depth != nil {
 		r.spec.depth.saveRoundCost(r.modelName)
 	}
+	// Done goes out before the park. The defer writes the prefix after this
+	// send returns, still on the MLX thread, so the next turn waits behind
+	// the file with keepalives instead of this turn going silent.
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
 	case request.Responses <- final:
 		return nil
+	}
+}
+
+// parkBeforeDone saves the session and writes its KV. A park failure still
+// lets the reply finish; the unload path tries again.
+func (r *Runner) parkBeforeDone(session *cacheSession) {
+	defer func() {
+		if failure := recover(); failure != nil {
+			slog.Error("mlx kv park panicked", "panic", failure)
+		}
+	}()
+	if session != nil {
+		session.close()
+	}
+	if _, err := r.parkKV(); err != nil {
+		slog.Warn("mlx kv park after request failed", "error", err)
 	}
 }
 

@@ -441,7 +441,7 @@ func truncateNativeChatMessages(ctx context.Context, m *Model, r llm.LlamaServer
 // scheduleRunner schedules a runner after validating inputs such as capabilities and model options.
 // It returns the allocated runner, model instance, consolidated options, and optional ggml num_ctx
 // clamp metadata if successful and error otherwise.
-func (s *Server) scheduleRunner(ctx context.Context, name string, caps []model.Capability, requestOpts map[string]any, keepAlive *api.Duration, shift *bool, statusCh chan<- any, writeStatus func(ch chan<- any, model, status, detail string, position, queueDepth int)) (llm.LlamaServer, *Model, *api.Options, *api.GgmlNumCtx, func(), error) {
+func (s *Server) scheduleRunner(ctx context.Context, name string, caps []model.Capability, requestOpts map[string]any, keepAlive *api.Duration, shift *bool, statusCh chan<- any, writeStatus func(ctx context.Context, ch chan<- any, model, status, detail string, position, queueDepth int)) (llm.LlamaServer, *Model, *api.Options, *api.GgmlNumCtx, func(), error) {
 	if name == "" {
 		return nil, nil, nil, nil, func() {}, fmt.Errorf("model %w", errRequired)
 	}
@@ -511,7 +511,10 @@ func (s *Server) scheduleRunner(ctx context.Context, name string, caps []model.C
 		"num_ctx", opts.NumCtx,
 		"keep_alive", schedKeepAliveDesc(keepAlive),
 	)
-	runnerCh, errCh, ticket := s.sched.GetRunner(ctx, model, opts, keepAlive, shift)
+	// The class has to ride on the context. Unkeyed MLX does not begin a
+	// gate slot, so the scheduler cannot recover it from the model it is
+	// about to load.
+	runnerCh, errCh, ticket := s.sched.GetRunner(runnerSchedContext(ctx, model, requestOpts), model, opts, keepAlive, shift)
 	var runner *runnerRef
 	if statusCh != nil {
 		writeFn := writeStatus
@@ -894,8 +897,8 @@ func (s *Server) GenerateHandler(c *gin.Context) {
 	if streaming {
 		streamCh = make(chan any, 32)
 	}
-	statusWriter := func(ch chan<- any, _ string, status, detail string, pos, depth int) {
-		writeGenerateStatus(ch, req.Model, status, detail, pos, depth)
+	statusWriter := func(ctx context.Context, ch chan<- any, _ string, status, detail string, pos, depth int) {
+		writeGenerateStatus(ctx, ch, req.Model, status, detail, pos, depth)
 	}
 
 	schedCtx := ctxWithMLXScheduleHints(c.Request.Context(), mlxScheduleHints{
@@ -919,7 +922,6 @@ func (s *Server) GenerateHandler(c *gin.Context) {
 	var streamKeepalive *chatStreamSession
 	if streaming && !req.DebugRenderOnly {
 		streamKeepalive = beginChatStream(c, streamCh, req.Model)
-		defer streamKeepalive.Wait()
 	}
 
 	r, m, opts, ggmlCtx, releaseQoS, err := s.scheduleRunner(schedCtx, name.String(), caps, req.Options, req.KeepAlive, req.Shift, streamCh, statusWriter)
@@ -928,10 +930,7 @@ func (s *Server) GenerateHandler(c *gin.Context) {
 		abortStreamingJSON(c, streamKeepalive, streamCh, req.Model, http.StatusBadRequest, msg)
 		return
 	} else if err != nil {
-		status := http.StatusInternalServerError
-		if errors.Is(err, ErrHostMemNoReuse) {
-			status = http.StatusServiceUnavailable
-		}
+		status := scheduleErrorStatus(err)
 		if streamKeepalive != nil {
 			abortStreamingJSON(c, streamKeepalive, streamCh, req.Model, status, err.Error())
 			return
@@ -939,7 +938,16 @@ func (s *Server) GenerateHandler(c *gin.Context) {
 		handleScheduleError(c, req.Model, err)
 		return
 	}
-	defer releaseQoS()
+	// Wait for the body before releasing the slot. The previous order
+	// ended the session as the handler returned, while prefill was still
+	// running, so the cooldown started too early and another request
+	// could take the runner before this prefix was parked.
+	defer func() {
+		if streamKeepalive != nil {
+			streamKeepalive.Wait()
+		}
+		releaseQoS()
+	}()
 
 	checkpointLoaded := time.Now()
 	logInferencePhase(c, "runner_ready", req.Model, checkpointStart)
@@ -1152,8 +1160,12 @@ func (s *Server) GenerateHandler(c *gin.Context) {
 			if streamKeepalive != nil {
 				streamKeepalive.StopKeepalive()
 			}
-			if req.Stream != nil && *req.Stream && !sentDone {
-				emitSyntheticGenerateFinish(ch, req.Model)
+			// Nil Stream is the streaming default. An explicit false is one
+			// JSON body. Either way, closing with no completion must not
+			// become HTTP 200 and an empty assistant message.
+			if !sentDone {
+				msg, status := missingDoneStreamError(c.Request.Context().Err())
+				finishGenerateWithError(c, ch, req.Model, &sentDone, msg, status, inferenceErrorExtra{})
 			}
 			close(ch)
 		}()
@@ -1172,6 +1184,12 @@ func (s *Server) GenerateHandler(c *gin.Context) {
 		if !req.Raw {
 			thinkingClose = thinkingCloseForCompletion(builtinParser, thinkingState)
 		}
+		// Store the sent IDs before the park length is measured. The length
+		// is the chain the next request splices. Measuring first can park
+		// a longer prefix than that chain, and the reload prefills the session.
+		if len(promptTokens) > 0 {
+			rememberMLXPromptChain(m, req.Options, prompt, generateChainMessages, promptTokens, r.Tokenize, r.Detokenize)
+		}
 		genCompletion := llm.CompletionRequest{
 			Prompt:            prompt,
 			PromptTokens:      mlxCompletionPromptTokens(m, promptTokens),
@@ -1187,11 +1205,12 @@ func (s *Server) GenerateHandler(c *gin.Context) {
 			TopLogprobs:       req.TopLogprobs,
 			PromptCacheKey:    modality.ExtractPromptCacheKey(req.Options),
 			CacheReset:        chatOptionsCacheReset(req.Options),
+			PromptStableLen:   mlxPromptStableLen(m, modality.ExtractPromptCacheKey(req.Options), prompt, promptTokens, r.Tokenize, r.Detokenize),
 			SessionViTOverlay: modality.SessionViTOverlayEnabled(req.Options),
 		}
 		applySpecFlags(&genCompletion, req.Options, req.EnablePLD, req.EnableMTP, req.EnableDrafter)
 		if err := r.Completion(ctx, genCompletion, func(cr llm.CompletionResponse) {
-			if emitMLXPrefillGenerateStatus(ch, req.Model, cr.PrefillProcessed, cr.PrefillTotal, cr.Content, cr.Done) {
+			if emitMLXPrefillGenerateStatus(ctx, ch, req.Model, cr.PrefillProcessed, cr.PrefillTotal, cr.Content, cr.Done) {
 				return
 			}
 			if firstToken {
@@ -1240,7 +1259,7 @@ func (s *Server) GenerateHandler(c *gin.Context) {
 			}
 
 			if _, err := sb.WriteString(cr.Content); err != nil {
-				enqueueGenerateStreamErrorExtra(ch, req.Model, &sentDone, err.Error(), 0,
+				finishGenerateWithError(c, ch, req.Model, &sentDone, err.Error(), 0,
 					errorExtraFromCheckpoints(checkpointStart, checkpointLoaded, firstTokenAt, !firstTokenAt.IsZero()))
 			}
 
@@ -1259,7 +1278,7 @@ func (s *Server) GenerateHandler(c *gin.Context) {
 				res.LoadDuration = checkpointLoaded.Sub(checkpointStart)
 				applyGenerateTruncation(&res, cr, messagesDropped, originalPromptTokens)
 				applyGgmlNumCtxResponse(&res, ggmlCtx)
-				rememberMLXPromptChain(m, req.Options, prompt, generateChainMessages, r.Tokenize)
+				rememberMLXPromptChain(m, req.Options, prompt, generateChainMessages, promptTokens, r.Tokenize, r.Detokenize)
 				recordInferenceCompletionDetails(c, res.DoneReason, cr.PromptEvalCount, cr.EvalCount, cr.PromptEvalCachedCount, cr.PromptEvalCachedHost, cr.PromptEvalCachedStorage, cr.PromptEvalCachedStorageBackend)
 				stopKind := cr.StopKind
 				if stopKind == "" {
@@ -1278,7 +1297,7 @@ func (s *Server) GenerateHandler(c *gin.Context) {
 					} else {
 						tokens, err := r.Tokenize(c.Request.Context(), prompt+sb.String())
 						if err != nil {
-							enqueueGenerateStreamErrorExtra(ch, req.Model, &sentDone, err.Error(), 0,
+							finishGenerateWithError(c, ch, req.Model, &sentDone, err.Error(), 0,
 								errorExtraFromCheckpoints(checkpointStart, checkpointLoaded, firstTokenAt, !firstTokenAt.IsZero()))
 							return
 						}
@@ -1290,7 +1309,9 @@ func (s *Server) GenerateHandler(c *gin.Context) {
 			if builtinParser != nil {
 				// only send messages with meaningful content (empty messages confuse clients)
 				if res.Response != "" || res.Thinking != "" || res.Done || len(res.ToolCalls) > 0 {
-					ch <- res
+					if !deliverStreamChunk(ctx, ch, res) {
+						return
+					}
 					if res.Done {
 						sentDone = true
 					}
@@ -1299,14 +1320,16 @@ func (s *Server) GenerateHandler(c *gin.Context) {
 				return
 			}
 
-			ch <- res
+			if !deliverStreamChunk(ctx, ch, res) {
+				return
+			}
 			if res.Done {
 				sentDone = true
 			}
 		}); err != nil {
 			if parserErr == nil {
 				if isContextCanceled(err) && s.maybeEnqueueGeneratePreempted(
-					ch, m, req.Options, req.Model, sb.String(), &sentDone,
+					c.Request.Context(), ch, m, req.Options, req.Model, sb.String(), &sentDone,
 					checkpointStart, checkpointLoaded, ggmlCtx,
 				) {
 					return
@@ -1314,14 +1337,14 @@ func (s *Server) GenerateHandler(c *gin.Context) {
 				var serr api.StatusError
 				extra := errorExtraFromCheckpoints(checkpointStart, checkpointLoaded, firstTokenAt, !firstTokenAt.IsZero())
 				if errors.As(err, &serr) {
-					enqueueGenerateStreamErrorExtra(ch, req.Model, &sentDone, serr.ErrorMessage, serr.StatusCode, extra)
+					finishGenerateWithError(c, ch, req.Model, &sentDone, serr.ErrorMessage, serr.StatusCode, extra)
 				} else {
-					enqueueGenerateStreamErrorExtra(ch, req.Model, &sentDone, err.Error(), 0, extra)
+					finishGenerateWithError(c, ch, req.Model, &sentDone, err.Error(), 0, extra)
 				}
 			}
 		}
 		if parserErr != nil {
-			enqueueGenerateStreamErrorExtra(ch, req.Model, &sentDone, parserErr.Error(), http.StatusInternalServerError,
+			finishGenerateWithError(c, ch, req.Model, &sentDone, parserErr.Error(), http.StatusInternalServerError,
 				errorExtraFromCheckpoints(checkpointStart, checkpointLoaded, firstTokenAt, !firstTokenAt.IsZero()))
 		}
 	}()
@@ -3252,12 +3275,12 @@ func Serve(listeners ...net.Listener) error {
 
 		unloadDone := make(chan struct{})
 		go func() {
-			sched.unloadAllRunners()
+			sched.unloadForShutdown()
 			close(unloadDone)
 		}()
 		select {
 		case <-unloadDone:
-		case <-time.After(3 * time.Second):
+		case <-time.After(shutdownUnloadLimit()):
 			slog.Warn("runner unload timed out during shutdown")
 		}
 		if s.runtimeEmbed != nil {
@@ -3891,8 +3914,8 @@ func (s *Server) ChatHandler(c *gin.Context) {
 	if streaming {
 		streamCh = make(chan any, 32)
 	}
-	statusWriter := func(ch chan<- any, _ string, status, detail string, pos, depth int) {
-		writeChatStatus(ch, req.Model, status, detail, pos, depth)
+	statusWriter := func(ctx context.Context, ch chan<- any, _ string, status, detail string, pos, depth int) {
+		writeChatStatus(ctx, ch, req.Model, status, detail, pos, depth)
 	}
 
 	chatRoute := "chat"
@@ -3963,7 +3986,6 @@ func (s *Server) ChatHandler(c *gin.Context) {
 	var streamKeepalive *chatStreamSession
 	if streaming {
 		streamKeepalive = beginChatStream(c, streamCh, req.Model)
-		defer streamKeepalive.Wait()
 	}
 
 	r, m, opts, ggmlCtx, releaseQoS, err := s.scheduleRunner(schedCtx, name.String(), caps, req.Options, req.KeepAlive, req.Shift, streamCh, statusWriter)
@@ -3972,10 +3994,7 @@ func (s *Server) ChatHandler(c *gin.Context) {
 		abortStreamingJSON(c, streamKeepalive, streamCh, req.Model, http.StatusBadRequest, msg)
 		return
 	} else if err != nil {
-		status := http.StatusInternalServerError
-		if errors.Is(err, ErrHostMemNoReuse) {
-			status = http.StatusServiceUnavailable
-		}
+		status := scheduleErrorStatus(err)
 		if streamKeepalive != nil {
 			abortStreamingJSON(c, streamKeepalive, streamCh, req.Model, status, err.Error())
 			return
@@ -3983,7 +4002,17 @@ func (s *Server) ChatHandler(c *gin.Context) {
 		handleScheduleError(c, req.Model, err)
 		return
 	}
-	defer releaseQoS()
+	// The stream, including the park at the end of the turn, has to
+	// finish before the slot is released. Ending it on the way into the
+	// handler let the next request start while this prefix was still
+	// only in memory, and the 90s cooldown was counted from the start
+	// of the prefill instead of from the reply.
+	defer func() {
+		if streamKeepalive != nil {
+			streamKeepalive.Wait()
+		}
+		releaseQoS()
+	}()
 
 	checkpointLoaded := time.Now()
 	logInferencePhase(c, "runner_ready", req.Model, checkpointStart)
@@ -4137,23 +4166,33 @@ func (s *Server) ChatHandler(c *gin.Context) {
 		ch = make(chan any)
 	}
 	runnerTokenize := r.Tokenize
+	runnerDetokenize := r.Detokenize
 	go func() {
 		var sentDone bool
 		defer func() {
 			if streamKeepalive != nil {
 				streamKeepalive.StopKeepalive()
 			}
-			// OpenAI clients (Mercury) require a final chunk with finish_reason or they
-			// treat the stream as malformed when prefill ends without decode tokens.
-			if req.Stream != nil && *req.Stream && !sentDone {
-				slog.Warn("chat stream closed without done chunk; emitting synthetic finish",
+			// A missing done line is a failed turn. Stop-with-empty-body is what
+			// Hermes records as "no reply" and does not retry as an error.
+			// Nil Stream still streams. Explicit false is one JSON body, and
+			// that body must not be HTTP 200 with an empty assistant message.
+			if !sentDone {
+				msg, status := missingDoneStreamError(c.Request.Context().Err())
+				slog.Warn("chat stream closed without done chunk",
 					"model", req.Model,
 					"client_canceled", c.Request.Context().Err() != nil,
 				)
-				emitSyntheticChatFinish(ch, req.Model)
+				finishChatWithError(c, ch, req.Model, &sentDone, msg, status, inferenceErrorExtra{})
 			}
 			close(ch)
 		}()
+		// Store the sent IDs before prefill. A client that gives up
+		// mid-prompt retries with a fresh tokenize; that diverges from
+		// the checkpoint, and the parked prefix is then freed.
+		if len(completionPromptTokens) > 0 {
+			rememberMLXPromptChain(m, req.Options, prompt, msgs, completionPromptTokens, runnerTokenize, runnerDetokenize)
+		}
 
 		firstToken := true
 		var firstTokenAt time.Time
@@ -4185,13 +4224,14 @@ func (s *Server) ChatHandler(c *gin.Context) {
 				TopLogprobs:         req.TopLogprobs,
 				PromptCacheKey:      modality.ExtractPromptCacheKey(req.Options),
 				CacheReset:          chatOptionsCacheReset(req.Options),
+				PromptStableLen:     mlxPromptStableLen(m, modality.ExtractPromptCacheKey(req.Options), prompt, completionPromptTokens, runnerTokenize, runnerDetokenize),
 				SessionViTOverlay:   modality.SessionViTOverlayEnabled(req.Options),
 				Gemma4PaddedMedia:   gemma4PaddedMedia,
 			}
 			applySpecFlags(&chatCompletion, req.Options, req.EnablePLD, req.EnableMTP, req.EnableDrafter)
 			return chatCompletion
 		}(), func(r llm.CompletionResponse) {
-			if emitMLXPrefillStatus(ch, req.Model, r.PrefillProcessed, r.PrefillTotal, r.Content, r.Done) {
+			if emitMLXPrefillStatus(ctx, ch, req.Model, r.PrefillProcessed, r.PrefillTotal, r.Content, r.Done) {
 				return
 			}
 			if firstToken {
@@ -4245,7 +4285,7 @@ func (s *Server) ChatHandler(c *gin.Context) {
 				if compressionMeta != nil {
 					res.Compression = compressionMeta
 				}
-				rememberMLXPromptChain(m, req.Options, prompt, msgs, runnerTokenize)
+				rememberMLXPromptChain(m, req.Options, prompt, msgs, completionPromptTokens, runnerTokenize, runnerDetokenize)
 				recordInferenceCompletionDetails(c, res.DoneReason, r.PromptEvalCount, r.EvalCount, r.PromptEvalCachedCount, r.PromptEvalCachedHost, r.PromptEvalCachedStorage, r.PromptEvalCachedStorageBackend)
 				stopKind := r.StopKind
 				if stopKind == "" {
@@ -4283,7 +4323,9 @@ func (s *Server) ChatHandler(c *gin.Context) {
 					if r.Done {
 						applyEmptyGenClassifyChat(&res, opts.NumPredict, !checkpointLoaded.IsZero())
 					}
-					ch <- res
+					if !deliverStreamChunk(ctx, ch, res) {
+						return
+					}
 				} else {
 					slog.Log(context.TODO(), logutil.LevelTrace, "builtin parser empty output", "parser", m.Config.Parser)
 				}
@@ -4320,12 +4362,19 @@ func (s *Server) ChatHandler(c *gin.Context) {
 						logprobRes := res
 						logprobRes.Message.Content = ""
 						logprobRes.Message.ToolCalls = nil
-						ch <- logprobRes
+						if !deliverStreamChunk(ctx, ch, logprobRes) {
+							return
+						}
 					}
 
 					if r.Done {
 						res.Message.Content = toolParser.Content()
-						ch <- res
+						// Content was held until Done. An empty body with
+						// done_reason stop is the Hermes "no reply".
+						applyEmptyGenClassifyChat(&res, opts.NumPredict, !checkpointLoaded.IsZero())
+						if !deliverStreamChunk(ctx, ch, res) {
+							return
+						}
 					}
 					return
 				}
@@ -4339,16 +4388,18 @@ func (s *Server) ChatHandler(c *gin.Context) {
 			if r.Done {
 				applyEmptyGenClassifyChat(&res, opts.NumPredict, !checkpointLoaded.IsZero())
 			}
-			ch <- res
+			if !deliverStreamChunk(ctx, ch, res) {
+				return
+			}
 		})
 		if parserErr != nil {
-			enqueueChatStreamErrorExtra(ch, req.Model, &sentDone, parserErr.Error(), http.StatusInternalServerError,
+			finishChatWithError(c, ch, req.Model, &sentDone, parserErr.Error(), http.StatusInternalServerError,
 				errorExtraFromCheckpoints(checkpointStart, checkpointLoaded, firstTokenAt, !firstTokenAt.IsZero()))
 			return
 		}
 		if err != nil {
 			if isContextCanceled(err) && s.maybeEnqueueChatPreempted(
-				ch, m, req.Options, req.Model, "", tb.String(), &sentDone,
+				c.Request.Context(), ch, m, req.Options, req.Model, "", tb.String(), &sentDone,
 				checkpointStart, checkpointLoaded, ggmlCtx,
 			) {
 				return
@@ -4361,9 +4412,9 @@ func (s *Server) ChatHandler(c *gin.Context) {
 			extra := errorExtraFromCheckpoints(checkpointStart, checkpointLoaded, firstTokenAt, !firstTokenAt.IsZero())
 			var serr api.StatusError
 			if errors.As(err, &serr) {
-				enqueueChatStreamErrorExtra(ch, req.Model, &sentDone, serr.ErrorMessage, serr.StatusCode, extra)
+				finishChatWithError(c, ch, req.Model, &sentDone, serr.ErrorMessage, serr.StatusCode, extra)
 			} else {
-				enqueueChatStreamErrorExtra(ch, req.Model, &sentDone, err.Error(), 0, extra)
+				finishChatWithError(c, ch, req.Model, &sentDone, err.Error(), 0, extra)
 			}
 			return
 		}
@@ -4421,6 +4472,35 @@ func (s *Server) ChatHandler(c *gin.Context) {
 
 	if streamKeepalive == nil {
 		streamResponse(c, ch)
+	}
+}
+
+// scheduleErrorStatus is the HTTP status handleScheduleError would write.
+// Streaming chat already committed 200 for keepalives, so the status rides
+// in the error chunk (503 for a wedged HOLD_GPU lease, not a fake 200 stop).
+func scheduleErrorStatus(err error) int {
+	switch {
+	case errors.Is(err, errCapabilities), errors.Is(err, errRequired),
+		errors.Is(err, ErrRuntimeInferenceModel), errors.Is(err, ErrEdgeGgmlRunnerDisabled),
+		errors.Is(err, llm.ErrGgmlRunnerUnlinked):
+		return http.StatusBadRequest
+	case errors.Is(err, context.DeadlineExceeded):
+		return http.StatusGatewayTimeout
+	case errors.Is(err, context.Canceled):
+		return 499
+	case errors.Is(err, ErrMaxQueue), errors.Is(err, ErrHostMemNoReuse),
+		errors.Is(err, ErrDarwinMetalContention), errors.Is(err, ErrUmaGPULease),
+		errors.Is(err, ErrMLXRunnerJetsam), errors.Is(err, ErrMLXExclusiveBusy),
+		errors.Is(err, ErrLoadCooldown):
+		return http.StatusServiceUnavailable
+	case errors.Is(err, os.ErrNotExist):
+		return http.StatusNotFound
+	default:
+		classified := classifyTransientMLXError(err)
+		if classified != err {
+			return scheduleErrorStatus(classified)
+		}
+		return http.StatusInternalServerError
 	}
 }
 

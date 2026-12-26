@@ -1,0 +1,435 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Fri, 27 Nov 2026 17:50:00 -0800
+Subject: [PATCH] llama: separate KV type for sliding-window rings
+
+The growing caches can stay quantized. The sliding-window rings are a
+fixed window, so they can stay f16. Unset, both caches keep one type.
+
+---
+diff --git a/common/arg.cpp b/common/arg.cpp
+index eb2055e75..33b0c9ad9 100644
+--- a/common/arg.cpp
++++ b/common/arg.cpp
+@@ -2496,6 +2496,40 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+             params.cache_type_v = kv_cache_type_from_str(value);
+         }
+     ).set_env("LLAMA_ARG_CACHE_TYPE_V"));
++    add_opt(common_arg(
++        {"--cache-type-k-swa"}, "TYPE",
++        string_format(
++            "KV cache data type for sliding-window K\n"
++            "allowed values: %s\n"
++            "(default: same as --cache-type-k)",
++            get_all_kv_cache_types().c_str()
++        ),
++        [](common_params & params, const std::string & value) {
++            if (!params.cache_type_swa_set) {
++                params.cache_type_k_swa = params.cache_type_k;
++                params.cache_type_v_swa = params.cache_type_v;
++                params.cache_type_swa_set = true;
++            }
++            params.cache_type_k_swa = kv_cache_type_from_str(value);
++        }
++    ).set_env("LLAMA_ARG_CACHE_TYPE_K_SWA"));
++    add_opt(common_arg(
++        {"--cache-type-v-swa"}, "TYPE",
++        string_format(
++            "KV cache data type for sliding-window V\n"
++            "allowed values: %s\n"
++            "(default: same as --cache-type-v)",
++            get_all_kv_cache_types().c_str()
++        ),
++        [](common_params & params, const std::string & value) {
++            if (!params.cache_type_swa_set) {
++                params.cache_type_k_swa = params.cache_type_k;
++                params.cache_type_v_swa = params.cache_type_v;
++                params.cache_type_swa_set = true;
++            }
++            params.cache_type_v_swa = kv_cache_type_from_str(value);
++        }
++    ).set_env("LLAMA_ARG_CACHE_TYPE_V_SWA"));
+     add_opt(common_arg(
+         {"--hellaswag"},
+         "compute HellaSwag score over random tasks from datafile supplied with -f",
+diff --git a/common/common.cpp b/common/common.cpp
+index fbe1bd9b0..665a4a46b 100644
+--- a/common/common.cpp
++++ b/common/common.cpp
+@@ -1789,6 +1789,9 @@ struct llama_context_params common_context_params_to_llama(const common_params &
+ 
+     cparams.type_k = params.cache_type_k;
+     cparams.type_v = params.cache_type_v;
++    cparams.type_swa_set = params.cache_type_swa_set;
++    cparams.type_k_swa = params.cache_type_k_swa;
++    cparams.type_v_swa = params.cache_type_v_swa;
+ 
+     cparams.moe_cache_size      = params.moe_cache_size;
+     cparams.moe_cache_cpu_share = params.moe_cache_cpu_share;
+diff --git a/common/common.h b/common/common.h
+index 701e77e42..20d34dc36 100644
+--- a/common/common.h
++++ b/common/common.h
+@@ -654,6 +654,11 @@ struct common_params {
+     ggml_type cache_type_k = GGML_TYPE_F16; // KV cache data type for the K
+     ggml_type cache_type_v = GGML_TYPE_F16; // KV cache data type for the V
+ 
++    // Sliding-window rings. Unset keeps them on cache_type_k / cache_type_v.
++    bool      cache_type_swa_set = false;
++    ggml_type cache_type_k_swa   = GGML_TYPE_F16;
++    ggml_type cache_type_v_swa   = GGML_TYPE_F16;
++
+     size_t moe_cache_size      = 0;    // GPU cache size in bytes for the MoE experts kept in the CPU, split among the GPUs like the layers. 0 with moe_cache_auto sizes it from free device memory
+     float  moe_cache_cpu_share = 0.0f; // share of the MoE cache misses computed on the CPU instead of uploaded
+     bool   moe_cache_auto      = true; // size the cache from the device memory left after a 384 MiB reserve
+diff --git a/src/llama-kv-cache-dsa-iswa.cpp b/src/llama-kv-cache-dsa-iswa.cpp
+index 3d91228f3..6d11d5921 100644
+--- a/src/llama-kv-cache-dsa-iswa.cpp
++++ b/src/llama-kv-cache-dsa-iswa.cpp
+@@ -25,7 +25,10 @@ llama_kv_cache_dsa_iswa::llama_kv_cache_dsa_iswa(
+                  uint32_t   n_ubatch,
+     const layer_filter_cb & filter_mla,
+     const layer_filter_cb & filter_lid,
+-    const  layer_reuse_cb & reuse) : unified(unified) {
++    const  layer_reuse_cb & reuse,
++                ggml_type   type_k_swa,
++                ggml_type   type_v_swa,
++                     bool   swa_types_differ) : unified(unified) {
+ 
+     const auto & hparams = model.hparams;
+ 
+@@ -67,10 +70,16 @@ llama_kv_cache_dsa_iswa::llama_kv_cache_dsa_iswa(
+             v_trans, offload, unified, size_dsa, n_seq_max,
+             0, LLAMA_SWA_TYPE_NONE, filter_dsa, filter_lid, reuse);
+ 
+-    LLAMA_LOG_INFO("%s: creating SWA KV cache, size = %u cells\n", __func__, size_swa);
++    const ggml_type swa_k = swa_types_differ ? type_k_swa : type_k;
++    const ggml_type swa_v = swa_types_differ ? type_v_swa : type_v;
++    if (swa_full && (swa_k != type_k || swa_v != type_v)) {
++        LLAMA_LOG_WARN("%s: SWA cache is full-size, so a separate sliding-window type does not shrink it\n", __func__);
++    }
++    LLAMA_LOG_INFO("%s: creating SWA KV cache, size = %u cells, K = %s, V = %s\n",
++            __func__, size_swa, ggml_type_name(swa_k), ggml_type_name(swa_v));
+ 
+     kv_swa = std::make_unique<llama_kv_cache>(
+-            model, no_alloc, hparams, type_k, type_v,
++            model, no_alloc, hparams, swa_k, swa_v,
+             v_trans, offload, unified, size_swa, n_seq_max,
+             hparams.n_swa, hparams.swa_type, nullptr, filter_swa, reuse, nullptr);
+ }
+diff --git a/src/llama-kv-cache-dsa-iswa.h b/src/llama-kv-cache-dsa-iswa.h
+index 73fbaa7df..bd74a84be 100644
+--- a/src/llama-kv-cache-dsa-iswa.h
++++ b/src/llama-kv-cache-dsa-iswa.h
+@@ -26,7 +26,10 @@ public:
+                      uint32_t   n_ubatch,
+         const layer_filter_cb & filter_mla,
+         const layer_filter_cb & filter_lid,
+-        const  layer_reuse_cb & reuse);
++        const  layer_reuse_cb & reuse,
++                    ggml_type   type_k_swa = GGML_TYPE_F16,
++                    ggml_type   type_v_swa = GGML_TYPE_F16,
++                         bool   swa_types_differ = false);
+ 
+     ~llama_kv_cache_dsa_iswa() = default;
+ 
+diff --git a/src/llama-kv-cache-iswa.cpp b/src/llama-kv-cache-iswa.cpp
+index 663879ab0..d9d0fac60 100644
+--- a/src/llama-kv-cache-iswa.cpp
++++ b/src/llama-kv-cache-iswa.cpp
+@@ -24,11 +24,14 @@ llama_kv_cache_iswa::llama_kv_cache_iswa(
+                  uint32_t   n_seq_max,
+                  uint32_t   n_ubatch,
+            llama_memory_t   mem_other,
+-    const layer_filter_cb & filter,
+-    const  layer_reuse_cb & reuse,
+-    const  layer_share_cb & share) :
++        const layer_filter_cb & filter,
++        const  layer_reuse_cb & reuse,
++        const  layer_share_cb & share,
++                ggml_type   type_k_swa,
++                ggml_type   type_v_swa,
++                     bool   swa_types_differ) :
+     llama_kv_cache_iswa(model, no_alloc, model.hparams, type_k, type_v, v_trans, offload, swa_full, unified,
+-            kv_size, n_seq_max, n_ubatch, mem_other, filter, reuse, share) {
++            kv_size, n_seq_max, n_ubatch, mem_other, filter, reuse, share, type_k_swa, type_v_swa, swa_types_differ) {
+ }
+ 
+ llama_kv_cache_iswa::llama_kv_cache_iswa(
+@@ -45,9 +48,12 @@ llama_kv_cache_iswa::llama_kv_cache_iswa(
+                  uint32_t   n_seq_max,
+                  uint32_t   n_ubatch,
+            llama_memory_t   mem_other,
+-    const layer_filter_cb & filter,
+-    const  layer_reuse_cb & reuse,
+-    const  layer_share_cb & share) : unified(unified) {
++        const layer_filter_cb & filter,
++        const  layer_reuse_cb & reuse,
++        const  layer_share_cb & share,
++                ggml_type   type_k_swa,
++                ggml_type   type_v_swa,
++                     bool   swa_types_differ) : unified(unified) {
+ 
+     // chain filters
+     const layer_filter_cb filter_base = [&](int32_t il) {
+@@ -97,10 +103,16 @@ llama_kv_cache_iswa::llama_kv_cache_iswa(
+             v_trans, offload, unified, size_base, n_seq_max,
+             0, LLAMA_SWA_TYPE_NONE, mem_other_base, filter_base, reuse, share);
+ 
+-    LLAMA_LOG_INFO("%s: creating     SWA KV cache, size = %u cells\n", __func__, size_swa);
++    const ggml_type swa_k = swa_types_differ ? type_k_swa : type_k;
++    const ggml_type swa_v = swa_types_differ ? type_v_swa : type_v;
++    if (swa_full && (swa_k != type_k || swa_v != type_v)) {
++        LLAMA_LOG_WARN("%s: SWA cache is full-size, so a separate sliding-window type does not shrink it\n", __func__);
++    }
++    LLAMA_LOG_INFO("%s: creating     SWA KV cache, size = %u cells, K = %s, V = %s\n",
++            __func__, size_swa, ggml_type_name(swa_k), ggml_type_name(swa_v));
+ 
+     kv_swa = std::make_unique<llama_kv_cache>(
+-            model, no_alloc, hparams, type_k, type_v,
++            model, no_alloc, hparams, swa_k, swa_v,
+             v_trans, offload, unified, size_swa, n_seq_max,
+             hparams.n_swa, hparams.swa_type, mem_other_swa, filter_swa, reuse, share);
+ }
+diff --git a/src/llama-kv-cache-iswa.h b/src/llama-kv-cache-iswa.h
+index d622adeea..46e0725ec 100644
+--- a/src/llama-kv-cache-iswa.h
++++ b/src/llama-kv-cache-iswa.h
+@@ -28,7 +28,10 @@ public:
+                llama_memory_t   mem_other,
+         const layer_filter_cb & filter,
+         const  layer_reuse_cb & reuse,
+-        const  layer_share_cb & share);
++        const  layer_share_cb & share,
++                    ggml_type   type_k_swa = GGML_TYPE_F16,
++                    ggml_type   type_v_swa = GGML_TYPE_F16,
++                         bool   swa_types_differ = false);
+ 
+     llama_kv_cache_iswa(
+             const llama_model & model,
+@@ -46,7 +49,10 @@ public:
+                llama_memory_t   mem_other,
+         const layer_filter_cb & filter,
+         const  layer_reuse_cb & reuse,
+-        const  layer_share_cb & share);
++        const  layer_share_cb & share,
++                    ggml_type   type_k_swa = GGML_TYPE_F16,
++                    ggml_type   type_v_swa = GGML_TYPE_F16,
++                         bool   swa_types_differ = false);
+ 
+     ~llama_kv_cache_iswa() = default;
+ 
+diff --git a/src/llama-memory-hybrid-iswa.cpp b/src/llama-memory-hybrid-iswa.cpp
+index 633ff569e..79b887da9 100644
+--- a/src/llama-memory-hybrid-iswa.cpp
++++ b/src/llama-memory-hybrid-iswa.cpp
+@@ -29,7 +29,10 @@ llama_memory_hybrid_iswa::llama_memory_hybrid_iswa(
+                      bool   unified,
+                             /* layer filters */
+     const layer_filter_cb & filter_attn,
+-    const layer_filter_cb & filter_recr) :
++    const layer_filter_cb & filter_recr,
++                ggml_type   type_k_swa,
++                ggml_type   type_v_swa,
++                     bool   swa_types_differ) :
+     hparams(model.hparams),
+     mem_attn(new llama_kv_cache_iswa(
+         model,
+@@ -48,7 +51,10 @@ llama_memory_hybrid_iswa::llama_memory_hybrid_iswa(
+             [&](int32_t il) { return !hparams.is_recr(il); }
+             : filter_attn,
+         nullptr,
+-        nullptr
++        nullptr,
++        type_k_swa,
++        type_v_swa,
++        swa_types_differ
+     )),
+     mem_recr(new llama_memory_recurrent(
+         model,
+diff --git a/src/llama-memory-hybrid-iswa.h b/src/llama-memory-hybrid-iswa.h
+index 83e50a839..b29d2b0a7 100644
+--- a/src/llama-memory-hybrid-iswa.h
++++ b/src/llama-memory-hybrid-iswa.h
+@@ -39,7 +39,10 @@ public:
+                      bool   unified,
+                             /* layer filters */
+     const layer_filter_cb & filter_attn = nullptr,
+-    const layer_filter_cb & filter_recr = nullptr);
++    const layer_filter_cb & filter_recr = nullptr,
++                ggml_type   type_k_swa = GGML_TYPE_F16,
++                ggml_type   type_v_swa = GGML_TYPE_F16,
++                     bool   swa_types_differ = false);
+ 
+     ~llama_memory_hybrid_iswa() = default;
+ 
+diff --git a/src/llama-memory.h b/src/llama-memory.h
+index db5b5158d..c0da8563b 100644
+--- a/src/llama-memory.h
++++ b/src/llama-memory.h
+@@ -29,6 +29,11 @@ struct llama_memory_params {
+ 
+     // only simulate the memory allocations
+     bool no_alloc;
++
++    // Sliding-window rings. false keeps them on type_k / type_v.
++    bool swa_type_set;
++    ggml_type type_k_swa;
++    ggml_type type_v_swa;
+ };
+ 
+ // the tensor contexts and backend buffers of a memory instance
+diff --git a/src/llama-model.cpp b/src/llama-model.cpp
+index 41f87c3ce..79a6e1f7d 100644
+--- a/src/llama-model.cpp
++++ b/src/llama-model.cpp
+@@ -3071,6 +3071,11 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params,
+         return nullptr;
+     }
+ 
++    // Rings stay on type_k / type_v unless the caller set a different sliding-window type.
++    const ggml_type type_k_swa = params.swa_type_set ? params.type_k_swa : params.type_k;
++    const ggml_type type_v_swa = params.swa_type_set ? params.type_v_swa : params.type_v;
++    const bool swa_types_differ = type_k_swa != params.type_k || type_v_swa != params.type_v;
++
+     switch (arch) {
+         // Models that need specific instantiation should be handled in the
+         // switch statement
+@@ -3330,7 +3335,10 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params,
+                             cparams.n_ubatch,
+                             filter_mla,
+                             filter_lid,
+-                            nullptr);
++                            nullptr,
++                            type_k_swa,
++                            type_v_swa,
++                            swa_types_differ);
+                 }
+             } break;
+         case LLM_ARCH_DEEPSEEK41:
+@@ -3358,7 +3366,10 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params,
+                             nullptr,
+                             filter_mtp,
+                             nullptr,
+-                            nullptr);
++                            nullptr,
++                            type_k_swa,
++                            type_v_swa,
++                            swa_types_differ);
+                 } else {
+                     res = new llama_kv_cache_dsv4(
+                             *this,
+@@ -3398,7 +3409,10 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params,
+                             nullptr,
+                             nullptr,
+                             nullptr,
+-                            nullptr);
++                            nullptr,
++                            type_k_swa,
++                            type_v_swa,
++                            swa_types_differ);
+                     break;
+                 }
+             }
+@@ -3503,7 +3517,10 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params,
+                             /* offload           */ cparams.offload_kqv,
+                             /* unified           */ cparams.kv_unified,
+                             /* filter_attn       */ std::move(filter_attn),
+-                            /* filter_recr       */ std::move(filter_recr));
++                            /* filter_recr       */ std::move(filter_recr),
++                            /* type_k_swa        */ type_k_swa,
++                            /* type_v_swa        */ type_v_swa,
++                            /* swa_types_differ  */ swa_types_differ);
+                     } else if (needs_mem_idx) {
+                         // sparse attention over a per-token indexer cache, in its own memory type
+                         res = new llama_memory_hybrid_idx(
+@@ -3601,7 +3618,10 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params,
+                                     mem_other,
+                                     filter,
+                                     reuse,
+-                                    share);
++                                    share,
++                                    type_k_swa,
++                                    type_v_swa,
++                                    swa_types_differ);
+                         } else {
+                             res = new llama_kv_cache_iswa(
+                                     *this,
+@@ -3618,7 +3638,10 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params,
+                                     nullptr,
+                                     filter,
+                                     reuse,
+-                                    share);
++                                    share,
++                                    type_k_swa,
++                                    type_v_swa,
++                                    swa_types_differ);
+                         }
+                     } else {
+                         GGML_ASSERT(!hparams.is_swa_any());
+diff --git a/include/llama.h b/include/llama.h
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -451,6 +451,12 @@ extern "C" {
+         // a source/target/parent context
+         // can be utilized in various ways, for example by sharing results or llama_memory between 2 contexts
+         struct llama_context * ctx_other;
++
++        // Sliding-window rings. type_swa_set false keeps those rings on type_k / type_v.
++        // The rings are a fixed window, so they can stay f16 while the growing caches are quantized.
++        bool           type_swa_set;
++        enum ggml_type type_k_swa;
++        enum ggml_type type_v_swa;
+     };
+ 
+     struct llama_model_tensor_override {
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -608,12 +608,15 @@ llama_context::llama_context(
+     // init the memory module
+     if (!hparams.vocab_only) {
+         llama_memory_params params_mem = {
+-            /*.type_k    =*/ params.type_k,
+-            /*.type_v    =*/ params.type_v,
+-            /*.swa_full  =*/ params.swa_full,
+-            /*.ctx_type  =*/ cparams.ctx_type,
+-            /*.mem_other =*/ llama_get_memory(cparams.ctx_other),
+-            /*.no_alloc  =*/ model.no_alloc(),
++            /*.type_k        =*/ params.type_k,
++            /*.type_v        =*/ params.type_v,
++            /*.swa_full      =*/ params.swa_full,
++            /*.ctx_type      =*/ cparams.ctx_type,
++            /*.mem_other     =*/ llama_get_memory(cparams.ctx_other),
++            /*.no_alloc      =*/ model.no_alloc(),
++            /*.swa_type_set  =*/ params.type_swa_set,
++            /*.type_k_swa    =*/ params.type_k_swa,
++            /*.type_v_swa    =*/ params.type_v_swa,
+         };
+ 
+         memory.reset(model.create_memory(params_mem, cparams));
+@@ -4708,6 +4747,9 @@ llama_context_params llama_context_default_params() {
+         /*.sampler                     =*/ nullptr,
+         /*.n_sampler                   =*/ 0,
+         /*.ctx_other                   =*/ nullptr,
++        /*.type_swa_set                =*/ false,
++        /*.type_k_swa                  =*/ GGML_TYPE_F16,
++        /*.type_v_swa                  =*/ GGML_TYPE_F16,
+     };
+ 
+     return result;
+diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -2172,6 +2188,11 @@ private:
+                     id = llama_warm_mix(id, (uint64_t) llama_n_ctx_seq(ctx_tgt));
+                     id = llama_warm_mix(id, (uint64_t) params_base.cache_type_k);
+                     id = llama_warm_mix(id, (uint64_t) params_base.cache_type_v);
++                    if (params_base.cache_type_swa_set) {
++                        id = llama_warm_mix(id, 1);
++                        id = llama_warm_mix(id, (uint64_t) params_base.cache_type_k_swa);
++                        id = llama_warm_mix(id, (uint64_t) params_base.cache_type_v_swa);
++                    }
+                     id = llama_warm_mix(id, (uint64_t) params_base.flash_attn_type);
+                     id = llama_warm_mix(id, params_base.kv_unified ? 1 : 0);
+                     id = llama_warm_mix(id, ctx_dft ? 1 : 0);

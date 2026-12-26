@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: nobody <>
+Date: Sat, 28 Nov 2026 00:03:00 -0800
+Subject: [PATCH] qwen4exp: routed and gated shared neuron steer
+
+Add the residual after the router weight on a routed layer and on the
+sigmoid-gated shared down. The MTP block reuses the helper and stays
+unhooked. The live map is this llama.cpp graph.
+---
+diff --git a/src/llama-graph.cpp b/src/llama-graph.cpp
+--- a/src/llama-graph.cpp
++++ b/src/llama-graph.cpp
+@@ -3153,3 +3153,4 @@
+              arch == LLM_ARCH_COHERE2MOE ||
+-             arch == LLM_ARCH_GLM5_NEXT)) {
++             arch == LLM_ARCH_GLM5_NEXT ||
++             arch == LLM_ARCH_QWEN4EXP)) {
+         ggml_tensor * steer_weights = weights;
+diff --git a/src/models/qwen4exp.cpp b/src/models/qwen4exp.cpp
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -1220,3 +1220,5 @@
+ ggml_tensor * llama_model_qwen4exp::graph::build_layer_ffn(ggml_tensor * cur, const int il) {
+     GGML_ASSERT(model.layers[il].ffn_gate_inp != nullptr);
++    // the MTP block reuses this helper at layer n_layer and stays unhooked
++    const bool steer = (uint32_t) il < hparams.n_layer();
+ 
+@@ -1234,4 +1236,5 @@
+             model.layers[il].ffn_up_exps_s,
+             model.layers[il].ffn_gate_exps_s,
+-            model.layers[il].ffn_down_exps_s);
++            model.layers[il].ffn_down_exps_s,
++            nullptr, nullptr, 1e-5f, steer);
+     cb(moe_out, "ffn_moe_out", il);
+@@ -1259,3 +1259,4 @@
+         cb(ffn_shexp, "ffn_shexp_gated", il);
++            ffn_shexp = build_neuron_shared_residual(ffn_shexp, shared_gate, il);
+ 
+         cur = ggml_add(ctx0, moe_out, ffn_shexp);
